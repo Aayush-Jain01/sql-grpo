@@ -170,3 +170,36 @@ def test_compare_counts_wins_and_losses(tmp_path, capsys):
     out = capsys.readouterr().out
     assert "+25.0 points on 4 questions" in out and "newly right 2, newly wrong 1" in out
     assert mcnemar(5, 5) == 1.0 and abs(mcnemar(8, 0) - 2 / 256) < 1e-12
+
+
+@pytest.mark.parametrize("pred, gold, expected", [
+    ("SELECT city FROM orders", "SELECT city FROM customer", "crash: real column, wrong table"),
+    ("SELECT T1.height FROM customer AS T1", "SELECT city FROM customer", "crash: column does not exist"),
+    ("SELECT a FROM shops", "SELECT city FROM customer", "crash: table does not exist"),
+    ("SELECT id, name, city FROM customer", "SELECT city, name FROM customer", "runs: extra column, otherwise right"),
+    ("SELECT name FROM customer", "SELECT id, name FROM customer", "runs: missing column, otherwise right"),
+    ("SELECT id, amount FROM orders", "SELECT city FROM customer", "runs: extra column and other errors"),
+    ("SELECT name FROM customer ORDER BY name DESC", "SELECT name FROM customer ORDER BY name", "runs: right rows, wrong order"),
+    ("SELECT name FROM customer WHERE city = 'Rome'", "SELECT name FROM customer WHERE city = 'Oslo'",
+     "runs: right tables and columns, wrong logic"),
+    ("SELECT name FROM customer WHERE id = 2", "SELECT name FROM customer WHERE city = 'Oslo'",
+     "runs: read different tables or columns"),
+    ("SELECT name FROM customer WHERE city = 'Paris'", "SELECT name FROM customer", "runs: returned nothing"),
+])
+def test_mistakes_are_sorted_into_kinds(db, pred, gold, expected):
+    from scripts.mistakes import kind
+
+    assert kind(pred, gold, db) == expected
+
+
+def test_mistake_counts(spider, tmp_path, capsys):
+    import json
+
+    from scripts.mistakes import main
+
+    rows = load_split(spider, "val")
+    records = [{"id": r["id"], "gold_sql": r["gold_sql"], "correct": i > 1, "pred_sql": ["", "SELECT city FROM orders"][i] if i < 2 else "x"}
+               for i, r in enumerate(rows)]
+    (tmp_path / "val-m.json").write_text(json.dumps({"records": records}))
+    assert main(["--name", "m", "--data", str(spider.parent), "--results", str(tmp_path)]) == {
+        "crash: other": 1, "crash: real column, wrong table": 1}

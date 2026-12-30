@@ -64,6 +64,13 @@ def curve(name: str, steps: int = 600, every: int = 100):
         print(f"  {label:28s}", f"{100 * r['accuracy']:.1f}%" if isinstance(r, dict) else f"failed: {r}")
 
 
+@app.function(timeout=HOUR // 2, **common)
+def mistakes(name: str, split: str = "val"):
+    from scripts.mistakes import main
+
+    main(["--name", name, "--split", split, "--data", "/vol/data", "--results", "/vol/results"])
+
+
 @app.function(gpu="A10", timeout=HOUR, **common)
 def find_hard(model: str = "sft", limit: int = 0):
     from scripts.find_hard import main

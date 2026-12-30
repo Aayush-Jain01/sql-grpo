@@ -66,7 +66,7 @@ Every training command takes `--minutes` and stops with a checkpoint when time i
 
 ```
 sqlrl/       safe SQL execution, prompts, rewards, data splits
-scripts/     train_sft, find_hard, train_grpo, evaluate, compare, report, plot_training
+scripts/     train_sft, find_hard, train_grpo, evaluate, compare, mistakes, report, plot_training
 launch/      Modal launcher
 notebooks/   Colab launcher
 tests/       unit tests and a full run with a tiny random model
