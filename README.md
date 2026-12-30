@@ -25,6 +25,7 @@ No runs yet. `python scripts/report.py` fills this in from `results/`.
 
 ## Design choices
 
+- **The prompt shows real values.** Each text column lists a few stored values, because baseline mistakes included filtering on `Illinois` where the data says `IL`.
 - **Model-written SQL is untrusted.** Queries run read-only, SELECT only, with limits on time, rows and value size.
 - **No free points.** Some questions have an empty table as the right answer, so any query returning nothing would score 1. These are removed from GRPO training.
 - **Reward is not the metric.** True accuracy is logged beside the reward, to show when the model games the partial credit.

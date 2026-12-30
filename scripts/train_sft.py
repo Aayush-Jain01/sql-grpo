@@ -6,7 +6,7 @@ from datasets import Dataset
 from transformers import AutoTokenizer
 from trl import SFTConfig, SFTTrainer
 
-from sqlrl.data import download, for_sft, load_split
+from sqlrl.data import download, fits, for_sft, load_split
 from sqlrl.training import BASE_MODEL, OnSave, TimeBudget, last_checkpoint, lora, model_dtype, precision, save_merged
 
 
@@ -36,7 +36,7 @@ def main(argv=None, on_save=None):
     )
     trainer = SFTTrainer(
         model=a.model, args=args, processing_class=tokenizer, peft_config=lora(a.rank),
-        train_dataset=Dataset.from_list(for_sft(load_split(spider, "train"))),
+        train_dataset=Dataset.from_list(fits(for_sft(load_split(spider, "train")), tokenizer, a.max_length)),
         callbacks=[TimeBudget(a.minutes)] + ([OnSave(on_save)] if on_save else []),
     )
     trainer.train(resume_from_checkpoint=last_checkpoint(out))

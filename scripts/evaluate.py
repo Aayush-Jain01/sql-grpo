@@ -4,7 +4,7 @@ import json
 from collections import Counter
 from pathlib import Path
 
-from sqlrl.data import download, load_split
+from sqlrl.data import download, load_split, sample
 from sqlrl.executor import run_gold
 from sqlrl.prompts import build_messages
 from sqlrl.rewards import score
@@ -64,11 +64,12 @@ def main(argv=None):
     p.add_argument("--limit", type=int, default=None)
     p.add_argument("--batch", type=int, default=32)
     p.add_argument("--max-new-tokens", type=int, default=256)
+    p.add_argument("--no-values", action="store_true", help="hide example values, to measure what they add")
     p.add_argument("--vllm", action="store_true")
     a = p.parse_args(argv)
 
-    rows = load_split(download(a.data), a.split)[: a.limit]
-    prompts = [build_messages(r["question"], r["db_path"]) for r in rows]
+    rows = sample(load_split(download(a.data), a.split), a.limit)
+    prompts = [build_messages(r["question"], r["db_path"], not a.no_values) for r in rows]
     texts = (generate_vllm(a.model, prompts, a.max_new_tokens) if a.vllm
              else generate_hf(a.model, prompts, a.max_new_tokens, a.batch))
     records = []

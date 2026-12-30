@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 
 from scripts.report import paired
-from sqlrl.data import for_grpo, for_sft, load_split
+from sqlrl.data import for_grpo, for_sft, load_split, sample
 from sqlrl.executor import is_correct, is_ordered, run_sql, same_result
 from sqlrl.prompts import extract_sql, format_answer, schema_text
 from sqlrl.rewards import make_reward, score, shaped, tables_in
@@ -60,6 +60,18 @@ def test_extract_sql():
 def test_schema_shows_keys(db):
     text = schema_text(db)
     assert "id INTEGER PRIMARY KEY" in text and "REFERENCES customer(id)" in text
+
+
+def test_schema_shows_example_values(db):
+    assert "city TEXT ['Oslo', 'Rome']" in schema_text(db)
+    assert "[" not in schema_text(db, values=False)
+
+
+def test_sample_is_fixed_and_spread_out():
+    rows = [{"id": i} for i in range(1000)]
+    picked = sample(rows, 100)
+    assert picked == sample(rows, 100) and len(picked) == 100 and picked[-1]["id"] > 900
+    assert sample(rows, None) == rows
 
 
 def test_partial_credit_never_beats_a_correct_answer(db):

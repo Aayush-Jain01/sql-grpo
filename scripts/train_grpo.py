@@ -6,7 +6,7 @@ from datasets import Dataset
 from transformers import AutoTokenizer
 from trl import GRPOConfig, GRPOTrainer
 
-from sqlrl.data import download, for_grpo, load_split
+from sqlrl.data import download, fits, for_grpo, load_split
 from sqlrl.rewards import make_reward
 from sqlrl.training import OnSave, TimeBudget, last_checkpoint, lora, model_dtype, precision, save_merged
 
@@ -25,6 +25,7 @@ def main(argv=None, on_save=None):
     p.add_argument("--rank", type=int, default=32)
     p.add_argument("--temperature", type=float, default=1.0)
     p.add_argument("--max-new-tokens", type=int, default=256)
+    p.add_argument("--max-prompt", type=int, default=2048)
     p.add_argument("--save-steps", type=int, default=50)
     p.add_argument("--minutes", type=float, default=180)
     p.add_argument("--vllm", action="store_true", help="much faster sampling; needs requirements-gpu.txt")
@@ -47,7 +48,7 @@ def main(argv=None, on_save=None):
     trainer = GRPOTrainer(
         model=a.model, args=args, processing_class=tokenizer, peft_config=lora(a.rank),
         reward_funcs=make_reward(a.reward),
-        train_dataset=Dataset.from_list(for_grpo(load_split(spider, "train"))),
+        train_dataset=Dataset.from_list(fits(for_grpo(load_split(spider, "train")), tokenizer, a.max_prompt)),
         callbacks=[TimeBudget(a.minutes)] + ([OnSave(on_save)] if on_save else []),
     )
     trainer.train(resume_from_checkpoint=last_checkpoint(out))

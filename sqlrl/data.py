@@ -52,6 +52,25 @@ def load_split(spider: str | Path, split: str) -> list[dict]:
     return rows
 
 
+def sample(rows: list[dict], n: int | None, seed: int = 0) -> list[dict]:
+    """A fixed random subset. The files are grouped by database, so the first n would cover only a few."""
+    if not n or n >= len(rows):
+        return rows
+    keep = set(random.Random(seed).sample(range(len(rows)), n))
+    return [r for i, r in enumerate(rows) if i in keep]
+
+
+def fits(rows: list[dict], tokenizer, max_tokens: int) -> list[dict]:
+    """Drop examples too long for training: cutting them short would cut off the answer."""
+    def length(r):
+        text = tokenizer.apply_chat_template(r["prompt"] + r.get("completion", []), tokenize=False)
+        return len(tokenizer(text, add_special_tokens=False)["input_ids"])
+
+    keep = [r for r in rows if length(r) <= max_tokens]
+    print(f"Kept {len(keep)} of {len(rows)} examples that fit in {max_tokens} tokens")
+    return keep
+
+
 def for_sft(rows: list[dict]) -> list[dict]:
     rows = [r for r in rows if run_gold(r["db_path"], r["gold_sql"]).ok]
     return [{"prompt": build_messages(r["question"], r["db_path"]),
