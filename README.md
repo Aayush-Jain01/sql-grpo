@@ -1,0 +1,70 @@
+# Text-to-SQL with SFT and GRPO
+
+[![tests](https://github.com/Aayush-Jain01/sql-grpo/actions/workflows/tests.yml/badge.svg)](https://github.com/Aayush-Jain01/sql-grpo/actions/workflows/tests.yml) [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/Aayush-Jain01/sql-grpo/blob/main/notebooks/colab.ipynb)
+
+Fine-tunes [Qwen2.5-Coder-1.5B-Instruct](https://huggingface.co/Qwen/Qwen2.5-Coder-1.5B-Instruct) to turn English questions into SQL, using supervised fine-tuning (SFT) and then reinforcement learning (GRPO). The reward comes from **running the generated query** and checking its rows.
+
+**The question:** starting from the same SFT model, does partial credit for almost-right queries (a *shaped* reward) beat an all-or-nothing reward?
+
+## Results
+
+<!-- results:start -->
+No runs yet. `python scripts/report.py` fills this in from `results/`.
+<!-- results:end -->
+
+## How it works
+
+1. **Baseline:** the untouched model on unseen databases.
+2. **SFT:** LoRA fine-tuning on Spider's question and SQL pairs.
+3. **GRPO:** the model writes 8 queries per question. Each one is run, and queries that beat the group's average become more likely.
+
+| Reward | Right rows | Otherwise |
+|---|---|---|
+| Binary | 1 | 0 |
+| Shaped | 1 | up to 0.4: query runs (0.1), right tables (0.1), overlapping rows (0.2) |
+
+## Design choices
+
+- **Model-written SQL is untrusted.** Queries run read-only, SELECT only, with limits on time, rows and value size.
+- **No free points.** Some questions have an empty table as the right answer, so any query returning nothing would score 1. These are removed from GRPO training.
+- **Reward is not the metric.** True accuracy is logged beside the reward, to show when the model games the partial credit.
+- **No leakage.** Training, validation and test use different databases. Tuning uses validation only, and Spider's dev set is the test set.
+- **Paired comparisons.** Models are compared on the same questions, with a bootstrap interval and McNemar's test.
+
+Accuracy here compares results on one database per question, ignoring column order. It is not Spider's official test-suite metric, so don't compare it directly with the leaderboard.
+
+## Run it
+
+**Free Colab (T4):** open `notebooks/colab.ipynb` for the baseline, SFT and a short GRPO test.
+
+**Modal:** the full runs.
+
+```bash
+pip install modal && modal setup
+modal run launch/modal_app.py::prepare
+modal run launch/modal_app.py::evaluate --name base
+modal run --detach launch/modal_app.py::sft --max-steps 10 --out sft-pilot      # check it works
+modal run --detach launch/modal_app.py::sft
+modal run --detach launch/modal_app.py::grpo --reward binary --steps 20 --out grpo-pilot
+modal run --detach launch/modal_app.py::grpo --reward binary
+modal run --detach launch/modal_app.py::grpo --reward shaped
+modal run launch/modal_app.py::evaluate --name grpo-shaped                      # repeat for each model
+modal run launch/modal_app.py::evaluate --name grpo-shaped --split test         # once, at the end
+modal volume get sql-grpo results . --force && python scripts/report.py
+```
+
+Every training command takes `--minutes` and stops with a checkpoint when time is up. The same command resumes it.
+
+**Tests:** `pip install -r requirements.txt torch pytest && python -m pytest`
+
+## Layout
+
+```
+sqlrl/       safe SQL execution, prompts, rewards, data splits
+scripts/     train_sft, train_grpo, evaluate, report, plot_training
+launch/      Modal launcher
+notebooks/   Colab launcher
+tests/       unit tests and a full run with a tiny random model
+```
+
+Data: [Spider](https://yale-lily.github.io/spider) (Yu et al., 2018), CC BY-SA 4.0. Not included in this repo.

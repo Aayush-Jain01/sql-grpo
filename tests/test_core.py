@@ -1,0 +1,98 @@
+import hashlib
+import time
+from pathlib import Path
+
+import pytest
+
+from scripts.report import paired
+from sqlrl.data import for_grpo, for_sft, load_split
+from sqlrl.executor import is_correct, is_ordered, run_sql, same_result
+from sqlrl.prompts import extract_sql, format_answer, schema_text
+from sqlrl.rewards import make_reward, score, shaped, tables_in
+
+
+@pytest.mark.parametrize("sql", [
+    "DROP TABLE customer", "DELETE FROM customer", "INSERT INTO customer VALUES (9,'x','y')",
+    "ATTACH DATABASE '/tmp/evil.db' AS e", "PRAGMA table_info(customer)", "SELECT 1; DROP TABLE customer", "", "nonsense",
+])
+def test_unsafe_or_broken_sql_is_an_error(db, sql):
+    before = hashlib.md5(Path(db).read_bytes()).hexdigest()
+    assert not run_sql(db, sql).ok
+    assert hashlib.md5(Path(db).read_bytes()).hexdigest() == before
+    assert not Path("/tmp/evil.db").exists()
+
+
+def test_runaway_query_is_stopped(db):
+    start = time.monotonic()
+    r = run_sql(db, "WITH RECURSIVE t(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM t) SELECT count(*) FROM t", timeout_s=0.5)
+    assert not r.ok and time.monotonic() - start < 3
+
+
+def test_huge_value_and_too_many_rows_are_refused(db):
+    assert not run_sql(db, "SELECT length(randomblob(900000000))").ok
+    assert not run_sql(db, "WITH RECURSIVE t(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM t LIMIT 30000) SELECT x FROM t").ok
+
+
+def test_comparison_rules():
+    assert same_result([(1, "a"), (2, "b")], [(2, "b"), (1, "a")], ordered=False)
+    assert not same_result([(1,), (2,)], [(2,), (1,)], ordered=True)
+    assert same_result([("a", 1), ("b", 2)], [(1, "a"), (2, "b")], ordered=False)       # columns swapped
+    assert not same_result([("a", 2), ("b", 1)], [(1, "a"), (2, "b")], ordered=False)   # rows mixed up
+    assert not same_result([(1,), (1,)], [(1,)], ordered=False)                          # duplicates count
+    assert same_result([(0.1 + 0.2,)], [(0.3,)], ordered=False)
+    assert is_ordered("SELECT a FROM t ORDER BY a")
+    assert not is_ordered("SELECT a FROM t WHERE b IN (SELECT b FROM u ORDER BY b LIMIT 1)")
+
+
+def test_equivalent_query_is_correct(db):
+    assert is_correct(db, "SELECT COUNT(id) FROM customer", "SELECT count(*) FROM customer")
+    assert not is_correct(db, "SELECT count(*) FROM orders WHERE amount > 6", "SELECT count(*) FROM customer")
+
+
+def test_extract_sql():
+    assert extract_sql("Sure!\n```sql\nSELECT 1;\n```") == "SELECT 1"
+    assert extract_sql("SELECT 1") == "SELECT 1"
+    assert extract_sql("```sql\nSELECT 1") == ""        # cut off
+    assert extract_sql("I don't know") == ""
+    assert extract_sql(format_answer("SELECT a FROM b;")) == "SELECT a FROM b"
+
+
+def test_schema_shows_keys(db):
+    text = schema_text(db)
+    assert "id INTEGER PRIMARY KEY" in text and "REFERENCES customer(id)" in text
+
+
+def test_partial_credit_never_beats_a_correct_answer(db):
+    gold = "SELECT name FROM customer ORDER BY name"
+    right = shaped(score(format_answer(gold), db, gold))
+    near = shaped(score(format_answer("SELECT name FROM customer ORDER BY name DESC"), db, gold))
+    runs = shaped(score(format_answer("SELECT amount FROM orders"), db, gold))
+    broken = shaped(score(format_answer("SELECT nme FROM customer"), db, gold))
+    assert right == 1.0 > 0.5 > near > runs > broken == 0.0
+
+
+def test_reward_function_in_trl_format(db):
+    gold = "SELECT count(*) FROM customer"
+    completions = [[{"role": "assistant", "content": format_answer(s)}] for s in (gold, "SELECT count(*) FROM orders WHERE id=1")]
+    logged = {}
+    r = make_reward("binary")(prompts=None, completions=completions, db_path=[db] * 2, gold_sql=[gold] * 2,
+                              log_metric=lambda k, v: logged.update({k: v}))
+    assert r == [1.0, 0.0] and logged["sql/correct"] == 0.5
+
+
+def test_cte_names_are_not_tables():
+    assert tables_in("WITH x AS (SELECT * FROM orders) SELECT * FROM x JOIN customer c ON 1") == {"orders", "customer"}
+
+
+def test_splits_share_no_databases_and_grpo_drops_empty_answers(spider):
+    train, val, test = (load_split(spider, s) for s in ("train", "val", "test"))
+    names = [{r["db_id"] for r in x} for x in (train, val, test)]
+    assert all(names) and not (names[0] & names[1] or names[0] & names[2] or names[1] & names[2])
+    assert len(for_sft(train)) == len(train)
+    assert not any("Paris" in r["gold_sql"] for r in for_grpo(train))
+
+
+def test_paired_comparison():
+    c = paired([0] * 50 + [1] * 50, [1] * 20 + [0] * 30 + [1] * 50)
+    assert round(c["gain"]) == 20 and c["low"] > 0 and c["p"] < 0.001
+    assert paired([1, 0], [1, 0])["p"] == 1.0

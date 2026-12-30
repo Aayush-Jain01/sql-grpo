@@ -1,0 +1,9 @@
+# enough for tests, and for the Colab notebook (which already has PyTorch)
+trl==1.21.0
+transformers==5.25.1
+peft==0.22.0
+accelerate==1.16.0
+datasets==5.2.0
+sqlglot==30.41.0
+scipy
+matplotlib

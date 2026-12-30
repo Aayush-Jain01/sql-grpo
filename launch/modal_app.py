@@ -1,0 +1,71 @@
+"""Run any stage on a Modal GPU.
+
+    modal run launch/modal_app.py::prepare
+    modal run launch/modal_app.py::evaluate --name base
+    modal run --detach launch/modal_app.py::sft
+    modal run --detach launch/modal_app.py::grpo --reward binary --steps 20 --out grpo-pilot
+"""
+import modal
+
+app = modal.App("sql-grpo")
+volume = modal.Volume.from_name("sql-grpo", create_if_missing=True)
+REQUIREMENTS = [
+    line.strip()
+    for name in ("requirements.txt", "requirements-gpu.txt")
+    if modal.is_local()
+    for line in open(name)
+    if line.strip() and not line.startswith(("#", "-r"))
+]
+image = (
+    modal.Image.debian_slim(python_version="3.12")
+    .uv_pip_install(*REQUIREMENTS)
+    .env({"HF_HOME": "/vol/hf", "PYTHONPATH": "/app", "TOKENIZERS_PARALLELISM": "false"})
+    .add_local_dir("sqlrl", "/app/sqlrl")
+    .add_local_dir("scripts", "/app/scripts")
+)
+common = dict(image=image, volumes={"/vol": volume}, cpu=4, memory=16384)
+HOUR = 3600
+
+
+def resolve(model: str) -> str:
+    """'sft' means /vol/runs/sft/merged. Anything with a slash is a Hugging Face name."""
+    return model if "/" in model else f"/vol/runs/{model}/merged"
+
+
+@app.function(image=image, volumes={"/vol": volume}, timeout=HOUR // 2)
+def prepare():
+    from sqlrl.data import download, for_grpo, load_split
+
+    spider = download("/vol/data")
+    volume.commit()
+    train, val, test = (load_split(spider, s) for s in ("train", "val", "test"))
+    print(f"train {len(train)}, usable for GRPO {len(for_grpo(train))}, val {len(val)}, test {len(test)}")
+
+
+@app.function(gpu="A10", timeout=HOUR, **common)
+def evaluate(name: str, model: str = "", split: str = "val", limit: int = 0):
+    from scripts.evaluate import main
+
+    source = resolve(model or ("Qwen/Qwen2.5-Coder-1.5B-Instruct" if name == "base" else name))
+    argv = ["--name", name, "--model", source, "--split", split, "--data", "/vol/data", "--out", "/vol/results", "--vllm"]
+    main(argv + (["--limit", str(limit)] if limit else []))
+    volume.commit()
+
+
+@app.function(gpu="A10", timeout=2 * HOUR, **common)
+def sft(epochs: float = 2, minutes: float = 90, max_steps: int = -1, out: str = "sft"):
+    from scripts.train_sft import main
+
+    main(["--data", "/vol/data", "--out", f"/vol/runs/{out}", "--epochs", str(epochs),
+          "--minutes", str(minutes), "--max-steps", str(max_steps)], on_save=volume.commit)
+    volume.commit()
+
+
+@app.function(gpu="A100-40GB", timeout=5 * HOUR, **common)
+def grpo(reward: str, steps: int = 300, minutes: float = 180, lr: float = 1e-5, model: str = "sft", out: str = ""):
+    from scripts.train_grpo import main
+
+    main(["--reward", reward, "--steps", str(steps), "--minutes", str(minutes), "--lr", str(lr),
+          "--model", resolve(model), "--data", "/vol/data", "--out", f"/vol/runs/{out or 'grpo-' + reward}", "--vllm"],
+         on_save=volume.commit)
+    volume.commit()
