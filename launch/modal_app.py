@@ -57,7 +57,18 @@ def evaluate(name: str, model: str = "", split: str = "val", limit: int = 0):
 @app.local_entrypoint()
 def curve(name: str, steps: int = 600, every: int = 100):
     """Score every checkpoint of a GRPO run on validation, plus the final model."""
-    jobs = [(f"{name}-{s}", f"/vol/runs/{name}/checkpoint-{s}") for s in range(every, steps, every)] + [(name, "")]
+    try:
+        saved = {entry.path.rstrip("/").split("/")[-1] for entry in volume.listdir(f"runs/{name}")}
+    except (modal.exception.NotFoundError, FileNotFoundError):
+        saved = set()
+    jobs = [(f"{name}-{s}", f"/vol/runs/{name}/checkpoint-{s}") for s in range(every, steps, every)
+            if f"checkpoint-{s}" in saved]
+    if "merged" in saved:
+        jobs.append((name, ""))
+    else:
+        print(f"{name} has not finished training. Checkpoints saved so far: {len(jobs)}")
+    if not jobs:
+        return
     results = list(evaluate.starmap(jobs, return_exceptions=True))
     print(f"\nValidation accuracy of {name}:")
     for (label, _), r in zip(jobs, results):
