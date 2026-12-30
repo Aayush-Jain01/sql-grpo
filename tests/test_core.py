@@ -108,3 +108,22 @@ def test_paired_comparison():
     c = paired([0] * 50 + [1] * 50, [1] * 20 + [0] * 30 + [1] * 50)
     assert round(c["gain"]) == 20 and c["low"] > 0 and c["p"] < 0.001
     assert paired([1, 0], [1, 0])["p"] == 1.0
+
+
+def test_compare_counts_wins_and_losses(tmp_path, capsys):
+    import json
+
+    from scripts.compare import main, mcnemar
+
+    def save(name, right):
+        rec = [{"id": i, "db_id": f"d{i % 2}", "question": "q", "gold_sql": "g", "pred_sql": str(c), "correct": c,
+                "kind": "correct" if c else "wrong tables", "error": None} for i, c in enumerate(right)]
+        (tmp_path / f"val-{name}.json").write_text(json.dumps({"records": rec}))
+
+    save("a", [True, False, False, False])
+    save("b", [False, True, True, False])
+    (tmp_path / "log.json").write_text(json.dumps([{"reward": 0.5}, {"reward": 0.7}, {"train_runtime": 1}]))
+    main(["a", "b", "--results", str(tmp_path), "--log", str(tmp_path / "log.json")])
+    out = capsys.readouterr().out
+    assert "+25.0 points on 4 questions" in out and "newly right 2, newly wrong 1" in out
+    assert mcnemar(5, 5) == 1.0 and abs(mcnemar(8, 0) - 2 / 256) < 1e-12
