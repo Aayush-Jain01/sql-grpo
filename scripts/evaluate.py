@@ -34,7 +34,10 @@ def generate_hf(model, prompts, max_new_tokens, batch):
         idx = order[s : s + batch]
         enc = tok([texts[i] for i in idx], return_tensors="pt", padding=True, add_special_tokens=False).to(device)
         with torch.no_grad():
-            out = lm.generate(**enc, max_new_tokens=max_new_tokens, do_sample=False, pad_token_id=tok.pad_token_id)
+            # Qwen's default repetition_penalty of 1.1 also applies to the prompt, so it discourages
+            # copying column names from the schema. Plain greedy decoding, the same as the vLLM path.
+            out = lm.generate(**enc, max_new_tokens=max_new_tokens, do_sample=False, repetition_penalty=1.0,
+                              pad_token_id=tok.pad_token_id)
         for i, text in zip(idx, tok.batch_decode(out[:, enc["input_ids"].shape[1] :], skip_special_tokens=True)):
             answers[i] = text
         print(f"{min(s + batch, len(order))}/{len(order)}", flush=True)

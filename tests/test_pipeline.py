@@ -66,3 +66,19 @@ def test_time_budget_stops_training(spider, tiny_model, tmp_path):
     train_sft.main(["--model", tiny_model, "--data", str(spider.parent), "--out", str(tmp_path / "s"),
                     "--max-steps", "500", "--batch", "2", "--minutes", "0"])
     assert (tmp_path / "s/checkpoint-1").exists() and (tmp_path / "s/merged").exists()
+
+
+def test_evaluation_ignores_the_models_own_sampling_defaults(tiny_model, tmp_path):
+    """Qwen ships repetition_penalty=1.1, which discourages copying names from the schema."""
+    import json as j
+    import shutil
+
+    from scripts.evaluate import generate_hf
+
+    altered = tmp_path / "m"
+    shutil.copytree(tiny_model, altered)
+    config = altered / "generation_config.json"
+    settings = j.loads(config.read_text())
+    config.write_text(j.dumps(settings | {"do_sample": True, "repetition_penalty": 5.0, "top_k": 5}))
+    prompts = [[{"role": "user", "content": f"question {i}"}] for i in range(3)]
+    assert generate_hf(str(altered), prompts, 12, 3) == generate_hf(tiny_model, prompts, 12, 3)
