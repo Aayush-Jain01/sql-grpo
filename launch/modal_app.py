@@ -4,6 +4,7 @@
     modal run launch/modal_app.py::evaluate --name base
     modal run --detach launch/modal_app.py::sft
     modal run --detach launch/modal_app.py::grpo --reward binary --steps 20 --out grpo-pilot
+    modal run launch/modal_app.py::curve --name grpo-binary-hard
 """
 import modal
 
@@ -48,7 +49,27 @@ def evaluate(name: str, model: str = "", split: str = "val", limit: int = 0):
 
     source = resolve(model or ("Qwen/Qwen2.5-Coder-1.5B-Instruct" if name == "base" else name))
     argv = ["--name", name, "--model", source, "--split", split, "--data", "/vol/data", "--out", "/vol/results", "--vllm"]
-    main(argv + (["--limit", str(limit)] if limit else []))
+    summary = main(argv + (["--limit", str(limit)] if limit else []))
+    volume.commit()
+    return summary
+
+
+@app.local_entrypoint()
+def curve(name: str, steps: int = 600, every: int = 100):
+    """Score every checkpoint of a GRPO run on validation, plus the final model."""
+    jobs = [(f"{name}-{s}", f"/vol/runs/{name}/checkpoint-{s}") for s in range(every, steps, every)] + [(name, "")]
+    results = list(evaluate.starmap(jobs, return_exceptions=True))
+    print(f"\nValidation accuracy of {name}:")
+    for (label, _), r in zip(jobs, results):
+        print(f"  {label:28s}", f"{100 * r['accuracy']:.1f}%" if isinstance(r, dict) else f"failed: {r}")
+
+
+@app.function(gpu="A10", timeout=HOUR, **common)
+def find_hard(model: str = "sft", limit: int = 0):
+    from scripts.find_hard import main
+
+    main(["--model", resolve(model), "--data", "/vol/data", "--out", "/vol/runs/hard.json"]
+         + (["--limit", str(limit)] if limit else []))
     volume.commit()
 
 
@@ -62,10 +83,13 @@ def sft(epochs: float = 2, minutes: float = 90, max_steps: int = -1, out: str = 
 
 
 @app.function(gpu="A100-40GB", timeout=5 * HOUR, **common)
-def grpo(reward: str, steps: int = 300, minutes: float = 180, lr: float = 1e-5, model: str = "sft", out: str = ""):
+def grpo(reward: str, steps: int = 600, minutes: float = 180, lr: float = 1e-5, model: str = "sft", out: str = "",
+         hard: bool = True):
     from scripts.train_grpo import main
 
+    out = out or f"grpo-{reward}" + ("-hard" if hard else "")
     main(["--reward", reward, "--steps", str(steps), "--minutes", str(minutes), "--lr", str(lr),
-          "--model", resolve(model), "--data", "/vol/data", "--out", f"/vol/runs/{out or 'grpo-' + reward}", "--vllm"],
+          "--model", resolve(model), "--data", "/vol/data", "--out", f"/vol/runs/{out}", "--vllm"]
+         + (["--hard", "/vol/runs/hard.json"] if hard else []),
          on_save=volume.commit)
     volume.commit()

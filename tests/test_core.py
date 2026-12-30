@@ -5,10 +5,10 @@ from pathlib import Path
 import pytest
 
 from scripts.report import paired
-from sqlrl.data import for_grpo, for_sft, load_split, sample
-from sqlrl.executor import is_correct, is_ordered, run_sql, same_result
+from sqlrl.data import for_grpo, for_sft, load_split, only_hard, sample
+from sqlrl.executor import column_overlap, is_correct, is_ordered, run_sql, same_result
 from sqlrl.prompts import extract_sql, format_answer, schema_text
-from sqlrl.rewards import make_reward, score, shaped, tables_in
+from sqlrl.rewards import make_reward, schema_used, score, shaped, tables_in
 
 
 @pytest.mark.parametrize("sql", [
@@ -78,9 +78,52 @@ def test_partial_credit_never_beats_a_correct_answer(db):
     gold = "SELECT name FROM customer ORDER BY name"
     right = shaped(score(format_answer(gold), db, gold))
     near = shaped(score(format_answer("SELECT name FROM customer ORDER BY name DESC"), db, gold))
+    typo = shaped(score(format_answer("SELECT nme FROM customer"), db, gold))
     runs = shaped(score(format_answer("SELECT amount FROM orders"), db, gold))
-    broken = shaped(score(format_answer("SELECT nme FROM customer"), db, gold))
-    assert right == 1.0 > 0.5 > near > runs > broken == 0.0
+    assert right == 1.0 > 0.5 > near > typo > runs == 0.0
+
+
+def test_shaped_reward_orders_real_mistakes(db):
+    def r(sql, gold):
+        return shaped(score(format_answer(sql), db, gold))
+
+    gold = "SELECT city, count(*) FROM customer GROUP BY city"
+    extra = r("SELECT count(*), city, max(name) FROM customer GROUP BY city", gold)
+    assert 0.2 < extra < 0.4                                                    # an extra column, and swapped order
+    assert 0.2 < r("SELECT city FROM customer GROUP BY city", gold) < 0.4       # a missing column
+    assert r("SELECT 1", gold) == 0                                             # matches a count of 1 by luck
+    # a real column taken from the wrong table: it crashes, but still beats a crash with the wrong tables
+    gold = "SELECT T1.city FROM customer AS T1 JOIN orders AS T2 ON T1.id = T2.customer_id WHERE T2.amount > 6"
+    close = r("SELECT T2.city FROM customer AS T1 JOIN orders AS T2 ON T1.id = T2.customer_id WHERE T2.amount > 6", gold)
+    assert 0.1 > close > r("SELECT city FROM orders WHERE amount > 6", gold) > r("nonsense", gold) == 0
+
+
+@pytest.mark.parametrize("sql", ["SELECT 1", "SELECT * FROM customer, orders", "SELECT count(*) FROM customer, orders",
+                                 "SELECT * FROM customer", "SELECT name FROM customer WHERE 0"])
+def test_lazy_queries_earn_little(db, sql):
+    assert shaped(score(format_answer(sql), db, "SELECT name FROM customer WHERE city = 'Rome'")) < 0.25
+
+
+def test_schema_used_follows_aliases(db):
+    used = schema_used('SELECT T1.name AS n FROM customer AS T1 JOIN orders AS T2 ON T1.id = T2.customer_id '
+                       'WHERE T1.city = "Oslo" AND amount > 1 ORDER BY n', db)
+    assert used == {("customer",), ("orders",), ("customer", "name"), ("customer", "id"), ("orders", "customer_id"),
+                    ("customer", "city"), ("orders", "amount")}
+    assert ("orders", "city") in schema_used("SELECT T1.city FROM orders AS T1", db)
+    assert ("?", "height") in schema_used("SELECT height FROM orders", db)
+    nested = schema_used("WITH x AS (SELECT city FROM customer) SELECT x.city, s.a FROM x, (SELECT amount AS a FROM orders) s", db)
+    assert nested == {("customer",), ("orders",), ("customer", "city"), ("orders", "amount")}
+
+
+def test_column_overlap():
+    assert column_overlap([("a", 1), ("b", 2)], [(1, "a"), (2, "b")]) == 1.0
+    assert column_overlap([(1,)], [(1, "a")]) == pytest.approx(2 / 3)
+    assert column_overlap([(3,)], [(1,)]) == 0 == column_overlap([], [(1,)])
+
+
+def test_only_hard(tmp_path):
+    (tmp_path / "h.json").write_text('{"samples": 8, "right": {"a": 8, "b": 7, "c": 0}}')
+    assert [r["id"] for r in only_hard([{"id": x} for x in "abc"], tmp_path / "h.json")] == ["b", "c"]
 
 
 def test_reward_function_in_trl_format(db):

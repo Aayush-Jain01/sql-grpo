@@ -1,6 +1,9 @@
 """Execution accuracy for one model. Use --split val while tuning, and --split test once at the end."""
 import argparse
 import json
+import subprocess
+import sys
+import tempfile
 from collections import Counter
 from pathlib import Path
 
@@ -45,6 +48,18 @@ def generate_hf(model, prompts, max_new_tokens, batch):
     return answers
 
 
+def full_model(path: str) -> str:
+    """A training checkpoint holds only the LoRA update, so fold it into its base model first.
+
+    Runs in its own process: vLLM needs one where torch has not touched the GPU.
+    """
+    if not (Path(path) / "adapter_config.json").exists():
+        return path
+    out = tempfile.mkdtemp()
+    subprocess.run([sys.executable, "-m", "scripts.merge", path, out], check=True)
+    return out
+
+
 def error_kind(s: dict) -> str:
     if s["correct"]:
         return "correct"
@@ -74,8 +89,9 @@ def main(argv=None):
 
     rows = sample(load_split(download(a.data), a.split), a.limit)
     prompts = [build_messages(r["question"], r["db_path"], not a.no_values) for r in rows]
-    texts = (generate_vllm(a.model, prompts, a.max_new_tokens) if a.vllm
-             else generate_hf(a.model, prompts, a.max_new_tokens, a.batch))
+    model = full_model(a.model)
+    texts = (generate_vllm(model, prompts, a.max_new_tokens) if a.vllm
+             else generate_hf(model, prompts, a.max_new_tokens, a.batch))
     records = []
     for r, text in zip(rows, texts):
         s = score(text, r["db_path"], r["gold_sql"])

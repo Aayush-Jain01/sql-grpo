@@ -30,13 +30,15 @@ def tiny_model(tmp_path_factory):
 
 
 def test_full_pipeline(spider, tiny_model, tmp_path):
-    from scripts import evaluate, plot_training, report, train_grpo, train_sft
+    from scripts import evaluate, find_hard, plot_training, report, train_grpo, train_sft
 
     data, runs, results = str(spider.parent), tmp_path / "runs", tmp_path / "results"
     train_sft.main(["--model", tiny_model, "--data", data, "--out", str(runs / "sft"), "--max-steps", "2", "--batch", "2"])
+    find_hard.main(["--model", str(runs / "sft/merged"), "--data", data, "--out", str(runs / "hard.json"), "--samples", "2"],
+                   generate=lambda model, prompts, n, _: [["no idea"] * n for _ in prompts])
     for reward in ("binary", "shaped"):
         train_grpo.main(["--reward", reward, "--model", str(runs / "sft/merged"), "--data", data, "--out",
-                         str(runs / f"grpo-{reward}"), "--steps", "2", "--samples", "2", "--questions", "2",
+                         str(runs / f"grpo-{reward}"), "--hard", str(runs / "hard.json"), "--steps", "2", "--samples", "2", "--questions", "2",
                          "--accumulate", "1", "--max-new-tokens", "8", "--save-steps", "1"])
     # starting the same command with more steps resumes instead of starting again
     saves = []
@@ -48,7 +50,8 @@ def test_full_pipeline(spider, tiny_model, tmp_path):
     assert any("sql/correct" in r for r in log)
 
     for name, model in [("base", tiny_model), ("sft", runs / "sft/merged"), ("grpo-binary", runs / "grpo-binary/merged"),
-                        ("grpo-shaped", runs / "grpo-shaped/merged")]:
+                        ("grpo-shaped", runs / "grpo-shaped/merged"),
+                        ("grpo-shaped-1", runs / "grpo-shaped/checkpoint-1")]:
         s = evaluate.main(["--name", name, "--model", str(model), "--split", "test", "--data", data,
                            "--out", str(results), "--max-new-tokens", "8", "--batch", "2"])
         assert s["n"] == 3

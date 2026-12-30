@@ -1,20 +1,25 @@
 """Two rewards for GRPO. Comparing them is the main experiment of this project.
 
 binary: 1 if the query returns the right rows, otherwise 0
-shaped: the same 1 for a correct answer, plus up to 0.4 for getting partway there
+shaped: the same 1 for a correct answer, and up to 0.4 for a wrong one:
+        0.1 x reading the right tables and columns, which a query that crashes can still earn
+        0.3 x returning the right output columns, scaled by the first part so that lucky guesses earn nothing
+        Nothing for merely running: binary GRPO already improved that without improving accuracy much.
 """
 from __future__ import annotations
 
 import os
+import sqlite3
 from concurrent.futures import ThreadPoolExecutor
+from functools import lru_cache
 
 import sqlglot
 from sqlglot import exp
 
-from .executor import is_ordered, row_overlap, run_gold, run_sql, same_result
+from .executor import column_overlap, is_ordered, run_gold, run_sql, same_result
 from .prompts import extract_sql
 
-W_RUNS, W_TABLES, W_ROWS = 0.1, 0.1, 0.2  # must stay well below 1, or partial credit beats being right
+W_SCHEMA, W_COLUMNS = 0.1, 0.3  # must stay well below 1, or partial credit beats being right
 
 
 def tables_in(sql: str) -> set[str]:
@@ -26,18 +31,68 @@ def tables_in(sql: str) -> set[str]:
     return {t.name.lower() for t in tree.find_all(exp.Table)} - ctes
 
 
+@lru_cache(maxsize=1_000)
+def db_columns(db_path: str) -> dict[str, frozenset]:
+    conn = sqlite3.connect(f"file:{db_path}?mode=ro&immutable=1", uri=True)
+    try:
+        tables = [t for (t,) in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")]
+        return {t.lower(): frozenset(c.lower() for (c,) in conn.execute("SELECT name FROM pragma_table_info(?)", (t,)))
+                for t in tables}
+    finally:
+        conn.close()
+
+
+def schema_used(sql: str, db_path: str) -> set:
+    """The tables a query reads and the (table, column) pairs it uses, worked out without running it.
+
+    A real column taken from the wrong table gives a pair the reference query does not have.
+    """
+    try:
+        tree = sqlglot.parse_one(sql, read="sqlite")
+    except Exception:
+        return set()
+    schema, tables = db_columns(str(db_path)), tables_in(sql)
+    names = {a.alias.lower() for a in tree.find_all(exp.Alias)}
+    used = {(t,) for t in tables}
+    sources = {}  # for each SELECT: alias -> table
+    for t in tree.find_all(exp.Table):
+        sources.setdefault(id(t.parent_select), {})[t.alias_or_name.lower()] = t.name.lower()
+    derived = {s.alias.lower() for s in tree.find_all(exp.Subquery) if s.alias}
+    for c in tree.find_all(exp.Column):
+        name, owner = c.name.lower(), c.table.lower()
+        scopes, s = [], c.parent_select
+        while s is not None:
+            scopes.append(sources.get(id(s), {}))
+            s = s.parent_select
+        if owner:
+            table = next((x[owner] for x in scopes if owner in x), "?")
+            if owner in derived or (table != "?" and table not in tables):
+                continue  # from a subquery or CTE, whose own columns are counted where they are read
+        else:
+            table = next((t for x in scopes for t in x.values() if name in schema.get(t, ())), "?")
+            if table == "?" and (name in names or c.this.quoted):
+                continue  # an output alias, or a "string" in double quotes
+        used.add((table, name))
+    return used
+
+
+def f1(a: set, b: set) -> float:
+    return 2 * len(a & b) / (len(a) + len(b)) if a and b else 0.0
+
+
 def score(text: str, db_path: str, gold_sql: str) -> dict:
     sql = extract_sql(text)
-    out = {"sql": sql, "correct": 0.0, "runs": 0.0, "tables": 0.0, "rows": 0.0, "error": None}
+    out = {"sql": sql, "correct": 0.0, "runs": 0.0, "tables": 0.0, "schema": 0.0, "columns": 0.0, "error": None}
     gold = run_gold(str(db_path), gold_sql)
     pred = run_sql(db_path, sql)
+    out["schema"] = f1(schema_used(sql, db_path), schema_used(gold_sql, db_path))
     if not pred.ok or not gold.ok:
         out["error"] = pred.error or f"gold failed: {gold.error}"
         return out
     out["runs"] = 1.0
     a, b = tables_in(sql), tables_in(gold_sql)
     out["tables"] = len(a & b) / len(a | b) if a | b else 0.0
-    out["rows"] = row_overlap(pred.rows, gold.rows)
+    out["columns"] = column_overlap(pred.rows, gold.rows)
     out["correct"] = float(same_result(pred.rows, gold.rows, is_ordered(gold_sql)))
     return out
 
@@ -49,7 +104,8 @@ def binary(s: dict) -> float:
 def shaped(s: dict) -> float:
     if s["correct"]:
         return 1.0
-    return W_RUNS * s["runs"] + W_TABLES * s["tables"] + W_ROWS * s["rows"]
+    # columns count only as far as the right data was read: otherwise SELECT 1 earns credit by matching a count of 1
+    return s["schema"] * (W_SCHEMA + W_COLUMNS * s["columns"])
 
 
 def _text(completion) -> str:
@@ -64,7 +120,7 @@ def make_reward(kind: str):
     def reward(completions, db_path, gold_sql, log_metric=None, **_):
         scores = list(pool.map(score, map(_text, completions), db_path, gold_sql))
         if log_metric:  # log true accuracy next to the reward: if they part ways, it is reward hacking
-            for key in ("correct", "runs", "tables", "rows"):
+            for key in ("correct", "runs", "schema", "columns"):
                 log_metric(f"sql/{key}", sum(s[key] for s in scores) / len(scores))
         return [combine(s) for s in scores]
 

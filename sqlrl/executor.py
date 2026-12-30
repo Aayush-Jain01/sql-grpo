@@ -94,13 +94,25 @@ def same_result(pred_rows, gold_rows, ordered: bool) -> bool:
     return False
 
 
-def row_overlap(pred_rows, gold_rows) -> float:
-    """F1 between the two row multisets, used only for partial credit."""
-    pred, gold = Counter(_clean(pred_rows)), Counter(_clean(gold_rows))
+def column_overlap(pred_rows, gold_rows) -> float:
+    """How much of the answer's columns the query returned, in any order. Extra and missing columns both cost.
+
+    Used only for partial credit. Each output column is paired with the reference column whose values it shares most.
+    """
+    pred, gold = _clean(pred_rows), _clean(gold_rows)
     if not pred or not gold:
         return 0.0
-    shared = sum((pred & gold).values())
-    return 2 * shared / (sum(pred.values()) + sum(gold.values()))
+    pred_cols, gold_cols = ([Counter(c) for c in zip(*rows)] for rows in (pred, gold))
+    size = len(pred) + len(gold)
+    pairs = sorted(((2 * sum((p & g).values()) / size, i, j) for i, p in enumerate(pred_cols)
+                    for j, g in enumerate(gold_cols)), reverse=True)
+    used_p, used_g, total = set(), set(), 0.0
+    for shared, i, j in pairs:
+        if i not in used_p and j not in used_g:
+            used_p.add(i)
+            used_g.add(j)
+            total += shared
+    return 2 * total / (len(pred_cols) + len(gold_cols))
 
 
 def is_ordered(gold_sql: str) -> bool:

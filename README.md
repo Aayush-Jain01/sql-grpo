@@ -21,12 +21,15 @@ No runs yet. `python scripts/report.py` fills this in from `results/`.
 | Reward | Right rows | Otherwise |
 |---|---|---|
 | Binary | 1 | 0 |
-| Shaped | 1 | up to 0.4: query runs (0.1), right tables (0.1), overlapping rows (0.2) |
+| Shaped | 1 | up to 0.4: reading the right tables and columns (0.1, even if the query crashes), then returning the right output columns (0.3, scaled by the first part) |
 
 ## Design choices
 
 - **The prompt shows real values.** Each text column lists a few stored values, because baseline mistakes included filtering on `Illinois` where the data says `IL`.
 - **Model-written SQL is untrusted.** Queries run read-only, SELECT only, with limits on time, rows and value size.
+- **Hard questions only.** In the first run, most questions soon gave 8 identical rewards, which teaches nothing. `find_hard.py` drops training questions the SFT model always gets right.
+- **Partial credit keeps its size.** TRL divides rewards by their spread within each question, so when all 8 answers are wrong, 0.02 against 0 counts for more than a correct answer. That scaling is off for both rewards.
+- **A loophole closed before training.** `SELECT 1` earned partial credit whenever a count happened to be 1. Column credit now depends on reading the right data, and tests cover lazy queries.
 - **No free points.** Some questions have an empty table as the right answer, so any query returning nothing would score 1. These are removed from GRPO training.
 - **Reward is not the metric.** True accuracy is logged beside the reward, to show when the model games the partial credit.
 - **No leakage.** Training, validation and test use different databases. Tuning uses validation only, and Spider's dev set is the test set.
@@ -47,10 +50,11 @@ modal run launch/modal_app.py::evaluate --name base
 modal run --detach launch/modal_app.py::sft --max-steps 10 --out sft-pilot      # check it works
 modal run --detach launch/modal_app.py::sft
 modal run --detach launch/modal_app.py::grpo --reward binary --steps 20 --out grpo-pilot
-modal run --detach launch/modal_app.py::grpo --reward binary
-modal run --detach launch/modal_app.py::grpo --reward shaped
-modal run launch/modal_app.py::evaluate --name grpo-shaped                      # repeat for each model
-modal run launch/modal_app.py::evaluate --name grpo-shaped --split test         # once, at the end
+modal run launch/modal_app.py::find_hard
+modal run --detach launch/modal_app.py::grpo --reward binary                    # saved as grpo-binary-hard
+modal run --detach launch/modal_app.py::grpo --reward shaped                    # saved as grpo-shaped-hard
+modal run launch/modal_app.py::curve --name grpo-shaped-hard                    # validation score of each checkpoint
+modal run launch/modal_app.py::evaluate --name grpo-shaped-hard --split test    # once, at the end, for each model
 modal volume get sql-grpo results . --force && python scripts/report.py
 ```
 
@@ -62,7 +66,7 @@ Every training command takes `--minutes` and stops with a checkpoint when time i
 
 ```
 sqlrl/       safe SQL execution, prompts, rewards, data splits
-scripts/     train_sft, train_grpo, evaluate, report, plot_training
+scripts/     train_sft, find_hard, train_grpo, evaluate, compare, report, plot_training
 launch/      Modal launcher
 notebooks/   Colab launcher
 tests/       unit tests and a full run with a tiny random model

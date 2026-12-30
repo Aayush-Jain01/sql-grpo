@@ -77,12 +77,20 @@ def for_sft(rows: list[dict]) -> list[dict]:
              "completion": [{"role": "assistant", "content": format_answer(r["gold_sql"])}]} for r in rows]
 
 
+def only_hard(rows: list[dict], path: str | Path) -> list[dict]:
+    """Keep questions the starting model does not always get right. The rest give every sample the same reward."""
+    found = json.loads(Path(path).read_text())
+    keep = [r for r in rows if found["right"].get(r["id"], 0) < found["samples"]]
+    print(f"Kept {len(keep)} hard questions of {len(rows)}")
+    return keep
+
+
 def for_grpo(rows: list[dict]) -> list[dict]:
     """Drop questions whose right answer is an empty table: any query returning nothing would score 1."""
     keep = []
     for r in rows:
         gold = run_gold(r["db_path"], r["gold_sql"])
         if gold.ok and gold.rows:
-            keep.append({"prompt": build_messages(r["question"], r["db_path"]),
+            keep.append({"id": r["id"], "prompt": build_messages(r["question"], r["db_path"]),
                          "db_path": r["db_path"], "gold_sql": r["gold_sql"]})
     return keep
