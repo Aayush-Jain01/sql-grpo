@@ -14,7 +14,8 @@ from sqlrl.training import BASE_MODEL, model_dtype
 def generate_vllm(model, prompts, max_new_tokens):
     from vllm import LLM, SamplingParams
 
-    llm = LLM(model=model, max_model_len=4096, gpu_memory_utilization=0.85, seed=0)
+    # fixed dtype: a model saved on a T4 is FP16, and every model should be scored in the same format
+    llm = LLM(model=model, dtype="bfloat16", max_model_len=4096, gpu_memory_utilization=0.85, seed=0)
     outs = llm.chat(prompts, SamplingParams(temperature=0, max_tokens=max_new_tokens))
     return [o.outputs[0].text for o in outs]
 
