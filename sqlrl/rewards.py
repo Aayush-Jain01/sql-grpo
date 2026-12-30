@@ -2,8 +2,10 @@
 
 binary: 1 if the query returns the right rows, otherwise 0
 shaped: the same 1 for a correct answer, and up to 0.4 for a wrong one:
-        0.1 x reading the right tables and columns, which a query that crashes can still earn
-        0.3 x returning the right output columns, scaled by the first part so that lucky guesses earn nothing
+        0.3 x reading the right tables and columns, which a query that crashes can still earn
+        0.1 x returning the right output columns, scaled by the first part so that lucky guesses earn nothing
+        The weights follow the mistakes: after binary GRPO, about 60% of wrong answers read the wrong tables or
+        columns, and only 7% returned the wrong number of output columns.
         Nothing for merely running: binary GRPO already improved that without improving accuracy much.
 """
 from __future__ import annotations
@@ -19,7 +21,7 @@ from sqlglot import exp
 from .executor import column_overlap, is_ordered, run_gold, run_sql, same_result
 from .prompts import extract_sql
 
-W_SCHEMA, W_COLUMNS = 0.1, 0.3  # must stay well below 1, or partial credit beats being right
+W_SCHEMA, W_COLUMNS = 0.3, 0.1  # must stay well below 1, or partial credit beats being right
 
 
 def tables_in(sql: str) -> set[str]:

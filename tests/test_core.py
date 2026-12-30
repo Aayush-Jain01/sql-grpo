@@ -95,7 +95,7 @@ def test_shaped_reward_orders_real_mistakes(db):
     # a real column taken from the wrong table: it crashes, but still beats a crash with the wrong tables
     gold = "SELECT T1.city FROM customer AS T1 JOIN orders AS T2 ON T1.id = T2.customer_id WHERE T2.amount > 6"
     close = r("SELECT T2.city FROM customer AS T1 JOIN orders AS T2 ON T1.id = T2.customer_id WHERE T2.amount > 6", gold)
-    assert 0.1 > close > r("SELECT city FROM orders WHERE amount > 6", gold) > r("nonsense", gold) == 0
+    assert 0.3 > close > r("SELECT city FROM orders WHERE amount > 6", gold) > r("nonsense", gold) == 0
 
 
 @pytest.mark.parametrize("sql", ["SELECT 1", "SELECT * FROM customer, orders", "SELECT count(*) FROM customer, orders",

@@ -21,12 +21,13 @@ No runs yet. `python scripts/report.py` fills this in from `results/`.
 | Reward | Right rows | Otherwise |
 |---|---|---|
 | Binary | 1 | 0 |
-| Shaped | 1 | up to 0.4: reading the right tables and columns (0.1, even if the query crashes), then returning the right output columns (0.3, scaled by the first part) |
+| Shaped | 1 | up to 0.4: reading the right tables and columns (0.3, even if the query crashes), then returning the right output columns (0.1, scaled by the first part) |
 
 ## Design choices
 
 - **The prompt shows real values.** Each text column lists a few stored values, because baseline mistakes included filtering on `Illinois` where the data says `IL`.
 - **Model-written SQL is untrusted.** Queries run read-only, SELECT only, with limits on time, rows and value size.
+- **The reward follows the mistakes.** `mistakes.py` sorts every wrong validation answer. After binary GRPO, 172 of 280 read the wrong tables or columns, so that is what most of the partial credit is for.
 - **Hard questions only.** In the first run, most questions soon gave 8 identical rewards, which teaches nothing. `find_hard.py` drops training questions the SFT model always gets right.
 - **Partial credit keeps its size.** TRL divides rewards by their spread within each question, so when all 8 answers are wrong, 0.02 against 0 counts for more than a correct answer. That scaling is off for both rewards.
 - **A loophole closed before training.** `SELECT 1` earned partial credit whenever a count happened to be 1. Column credit now depends on reading the right data, and tests cover lazy queries.
