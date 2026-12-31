@@ -82,6 +82,16 @@ def mistakes(name: str, split: str = "val"):
     main(["--name", name, "--split", split, "--data", "/vol/data", "--results", "/vol/results"])
 
 
+@app.function(gpu="A10", timeout=HOUR, **common)
+def vote(name: str, split: str = "val", samples: int = 8, temperatures: str = "1.0", limit: int = 0):
+    from scripts.vote import main
+
+    main(["--name", name, "--model", resolve(name), "--split", split, "--data", "/vol/data", "--out", "/vol/results",
+          "--samples", str(samples), "--temperatures", *temperatures.split(",")]
+         + (["--limit", str(limit)] if limit else []))
+    volume.commit()
+
+
 @app.local_entrypoint()
 def final_test():
     """The one run on the test set, once every choice has been made on validation.

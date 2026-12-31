@@ -124,3 +124,17 @@ def test_parts_trainer_only_moves_the_push(spider, tiny_model, tmp_path, monkeyp
     assert push[0][mask[0]].mean() >= -0.5 - 1e-6
     log = json.loads((tmp_path / "p/log.json").read_text())
     assert log[0]["parts/aimed"] == 1.0
+
+
+def test_vote_script(spider, tmp_path, capsys):
+    from scripts import vote
+
+    def generate(model, prompts, n, temperatures, _):
+        return ["SELECT nme FROM customer"] * len(prompts), {t: [["SELECT count(*) FROM customer"] * n for _ in prompts] for t in temperatures}
+
+    out = vote.main(["--name", "m", "--model", "x", "--data", str(spider.parent), "--out", str(tmp_path), "--samples", "3",
+                     "--temperatures", "1.0", "1.5"], generate=generate)
+    assert set(out) == {"m-vote", "m-fix", "m-vote-t1.5", "m-fix-t1.5"}
+    saved = json.loads((tmp_path / "val-m-vote.json").read_text())
+    assert saved["summary"]["runs"] == 1.0 and saved["summary"]["accuracy"] == out["m-vote"]
+    assert "any answer right" in capsys.readouterr().out

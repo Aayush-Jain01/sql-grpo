@@ -73,6 +73,29 @@ def error_kind(s: dict) -> str:
     return "wrong tables" if s["tables"] < 1 else "right tables, wrong rows"
 
 
+def save(rows, texts, name, model, split, out, show=True) -> dict:
+    """Score one answer per question and write the results file."""
+    records = []
+    for r, text in zip(rows, texts):
+        s = score(text, r["db_path"], r["gold_sql"])
+        gold = run_gold(r["db_path"], r["gold_sql"])
+        records.append({"id": r["id"], "db_id": r["db_id"], "question": r["question"], "gold_sql": r["gold_sql"],
+                        "pred_sql": s["sql"], "correct": bool(s["correct"]), "runs": bool(s["runs"]),
+                        "kind": error_kind(s), "gold_empty": bool(gold.ok and not gold.rows), "error": s["error"]})
+    n, strict = len(records), [r for r in records if not r["gold_empty"]]
+    summary = {"name": name, "model": model, "split": split, "n": n,
+               "accuracy": sum(r["correct"] for r in records) / n,
+               "accuracy_nonempty": sum(r["correct"] for r in strict) / max(1, len(strict)),
+               "runs": sum(r["runs"] for r in records) / n,
+               "kinds": dict(Counter(r["kind"] for r in records).most_common())}
+    out = Path(out)
+    out.mkdir(parents=True, exist_ok=True)
+    (out / f"{split}-{name}.json").write_text(json.dumps({"summary": summary, "records": records}, indent=1))
+    if show:
+        print(json.dumps(summary, indent=2))
+    return summary
+
+
 def main(argv=None):
     p = argparse.ArgumentParser()
     p.add_argument("--model", default=BASE_MODEL)
@@ -92,24 +115,7 @@ def main(argv=None):
     model = full_model(a.model)
     texts = (generate_vllm(model, prompts, a.max_new_tokens) if a.vllm
              else generate_hf(model, prompts, a.max_new_tokens, a.batch))
-    records = []
-    for r, text in zip(rows, texts):
-        s = score(text, r["db_path"], r["gold_sql"])
-        gold = run_gold(r["db_path"], r["gold_sql"])
-        records.append({"id": r["id"], "db_id": r["db_id"], "question": r["question"], "gold_sql": r["gold_sql"],
-                        "pred_sql": s["sql"], "correct": bool(s["correct"]), "runs": bool(s["runs"]),
-                        "kind": error_kind(s), "gold_empty": bool(gold.ok and not gold.rows), "error": s["error"]})
-    n, strict = len(records), [r for r in records if not r["gold_empty"]]
-    summary = {"name": a.name, "model": a.model, "split": a.split, "n": n,
-               "accuracy": sum(r["correct"] for r in records) / n,
-               "accuracy_nonempty": sum(r["correct"] for r in strict) / max(1, len(strict)),
-               "runs": sum(r["runs"] for r in records) / n,
-               "kinds": dict(Counter(r["kind"] for r in records).most_common())}
-    out = Path(a.out)
-    out.mkdir(parents=True, exist_ok=True)
-    (out / f"{a.split}-{a.name}.json").write_text(json.dumps({"summary": summary, "records": records}, indent=1))
-    print(json.dumps(summary, indent=2))
-    return summary
+    return save(rows, texts, a.name, a.model, a.split, a.out)
 
 
 if __name__ == "__main__":

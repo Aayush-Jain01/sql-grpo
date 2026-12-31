@@ -299,3 +299,19 @@ def test_blame_cannot_be_gamed(db):
         tokens = [rng.choice(words) if rng.random() < 0.3 else t for t in _split_words(format_answer(gold))]
         w = weights(tokens, "".join(tokens), [gold], db)
         assert len(w) == len(tokens) and all(0 < x <= CAP for x in w) and sum(w) <= len(w) + 1e-6
+
+
+def test_voting_uses_only_what_the_queries_return(db):
+    from scripts.vote import pick
+
+    def go(first, *others):
+        return {k: v for k, v in pick(first, list(others), db).items()}
+
+    good, same, other = "SELECT count(*) FROM customer WHERE city = 'Oslo'", "SELECT count(id) FROM customer WHERE city = 'Oslo'", "SELECT max(id) FROM customer"
+    crash, empty = "SELECT nme FROM customer", "SELECT name FROM customer WHERE city = 'Paris'"
+    assert go(crash, good, same, other) == {"vote": good, "fix": good}      # two ways of writing the same answer agree
+    assert go(other, good, same) == {"vote": good, "fix": other}            # fix trusts a first choice that works
+    assert go(empty, empty, good) == {"vote": good, "fix": good}            # an empty result loses to a real one
+    assert go(empty, empty, crash) == {"vote": empty, "fix": empty}
+    assert go(crash, crash) == {"vote": crash, "fix": crash}
+    assert go(other, good) == {"vote": other, "fix": other}                 # a tie goes to the first choice
