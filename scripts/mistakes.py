@@ -2,6 +2,7 @@
 import argparse
 import itertools
 import json
+import random
 import re
 from collections import defaultdict
 from pathlib import Path
@@ -10,6 +11,7 @@ from sqlrl.data import download, load_split
 from sqlrl.executor import is_ordered, run_gold, run_sql, same_result
 from sqlrl.prompts import format_answer
 from sqlrl.rewards import db_columns, near, score, shaped
+from sqlrl.variants import holds_up, make_variants
 
 
 def kind(pred_sql: str, gold_sql: str, db_path: str) -> str:
@@ -46,6 +48,7 @@ def main(argv=None):
     p.add_argument("--split", default="val", choices=["val", "test"])
     p.add_argument("--data", default="data")
     p.add_argument("--results", default="results")
+    p.add_argument("--examples", type=int, default=10, help="how many lucky answers to print")
     a = p.parse_args(argv)
     paths = {r["id"]: r["db_path"] for r in load_split(download(a.data), a.split)}
     records = json.loads((Path(a.results) / f"{a.split}-{a.name}.json").read_text())["records"]
@@ -61,6 +64,13 @@ def main(argv=None):
     for k, credits in sorted(groups.items(), key=lambda x: -len(x[1])):
         print(f"  {len(credits):4d}   {100 * len(credits) / wrong:3.0f}%   {sum(c[0] for c in credits) / len(credits):.2f}    "
               f"{sum(c[1] for c in credits) / len(credits):.2f}   {k}")
+    right = [r for r in records if r["correct"]]
+    make_variants(paths[r["id"]] for r in right)
+    lucky = [r for r in right if not holds_up(r["pred_sql"], r["gold_sql"], paths[r["id"]])]
+    print(f"\nLucky: {len(lucky)} of {len(right)} right answers fail on smaller copies of the database")
+    print(f"Accuracy {100 * len(right) / len(records):.1f}%, or {100 * (len(right) - len(lucky)) / len(records):.1f}% without them")
+    for r in random.Random(0).sample(lucky, min(a.examples, len(lucky))):
+        print(f"\n  {r['db_id']}: {r['question']}\n    gold: {r['gold_sql']}\n    pred: {r['pred_sql']}")
     return {k: len(v) for k, v in groups.items()}
 
 

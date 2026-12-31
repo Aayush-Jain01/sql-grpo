@@ -198,11 +198,14 @@ def test_mistake_counts(spider, tmp_path, capsys):
     from scripts.mistakes import main
 
     rows = load_split(spider, "val")
-    records = [{"id": r["id"], "gold_sql": r["gold_sql"], "correct": i > 1, "pred_sql": ["", "SELECT city FROM orders"][i] if i < 2 else "x"}
-               for i, r in enumerate(rows)]
+    pred = ["", "SELECT city FROM orders", "SELECT count(*) FROM orders"]
+    rows = [r | {"gold_sql": "SELECT count(*) FROM customer"} for r in rows]
+    records = [{"id": r["id"], "db_id": r["db_id"], "question": "q", "gold_sql": r["gold_sql"], "correct": i > 1,
+                "pred_sql": pred[min(i, 2)]} for i, r in enumerate(rows)]
     (tmp_path / "val-m.json").write_text(json.dumps({"records": records}))
     assert main(["--name", "m", "--data", str(spider.parent), "--results", str(tmp_path)]) == {
         "crash: other": 1, "crash: real column, wrong table": 1}
+    assert f"Lucky: {len(rows) - 2} of {len(rows) - 2} right answers" in capsys.readouterr().out
 
 
 def test_signal_counts_what_each_reward_can_teach():
