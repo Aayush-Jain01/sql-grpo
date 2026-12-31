@@ -8,12 +8,13 @@ from trl import GRPOConfig, GRPOTrainer
 
 from sqlrl.data import download, fits, for_grpo, load_split, only_hard
 from sqlrl.rewards import make_reward
+from sqlrl.variants import make_variants
 from sqlrl.training import OnSave, TimeBudget, last_checkpoint, lora, model_dtype, precision, save_merged
 
 
 def main(argv=None, on_save=None):
     p = argparse.ArgumentParser()
-    p.add_argument("--reward", choices=["binary", "shaped"], required=True)
+    p.add_argument("--reward", choices=["binary", "shaped", "near"], required=True)
     p.add_argument("--model", default="runs/sft/merged")
     p.add_argument("--data", default="data")
     p.add_argument("--out", default=None)
@@ -41,6 +42,7 @@ def main(argv=None, on_save=None):
     rows = fits(for_grpo(load_split(spider, "train")), tokenizer, a.max_prompt)
     if a.hard:
         rows = only_hard(rows, a.hard)
+    make_variants(r["db_path"] for r in rows)
     args = GRPOConfig(
         output_dir=str(out), max_steps=a.steps,
         per_device_train_batch_size=a.questions * a.samples, gradient_accumulation_steps=a.accumulate,

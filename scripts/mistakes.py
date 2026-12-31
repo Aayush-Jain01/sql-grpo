@@ -9,7 +9,7 @@ from pathlib import Path
 from sqlrl.data import download, load_split
 from sqlrl.executor import is_ordered, run_gold, run_sql, same_result
 from sqlrl.prompts import format_answer
-from sqlrl.rewards import db_columns, score, shaped
+from sqlrl.rewards import db_columns, near, score, shaped
 
 
 def kind(pred_sql: str, gold_sql: str, db_path: str) -> str:
@@ -53,12 +53,14 @@ def main(argv=None):
     for r in records:
         if not r["correct"]:
             db = paths[r["id"]]
-            credit = shaped(score(format_answer(r["pred_sql"]), db, r["gold_sql"])) if r["pred_sql"] else 0.0
+            s = score(format_answer(r["pred_sql"]), db, r["gold_sql"]) if r["pred_sql"] else None
+            credit = (shaped(s), near(s)) if s else (0.0, 0.0)
             groups[kind(r["pred_sql"], r["gold_sql"], db)].append(credit)
     wrong = sum(map(len, groups.values()))
-    print(f"{a.name}: {wrong} wrong answers of {len(records)}\n count  share  average partial credit")
+    print(f"{a.name}: {wrong} wrong answers of {len(records)}\n count  share  shaped  near  (average partial credit)")
     for k, credits in sorted(groups.items(), key=lambda x: -len(x[1])):
-        print(f"  {len(credits):4d}   {100 * len(credits) / wrong:3.0f}%   {sum(credits) / len(credits):.2f}   {k}")
+        print(f"  {len(credits):4d}   {100 * len(credits) / wrong:3.0f}%   {sum(c[0] for c in credits) / len(credits):.2f}    "
+              f"{sum(c[1] for c in credits) / len(credits):.2f}   {k}")
     return {k: len(v) for k, v in groups.items()}
 
 

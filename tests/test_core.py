@@ -205,12 +205,46 @@ def test_mistake_counts(spider, tmp_path, capsys):
         "crash: other": 1, "crash: real column, wrong table": 1}
 
 
-def test_signal_counts_what_each_reward_can_learn_from():
+def test_signal_counts_what_each_reward_can_teach():
     from scripts.find_hard import signal
 
     def g(*answers):
-        return [{"correct": c, "schema": s, "columns": 0.0} for c, s in answers]
+        return [{"correct": c, "schema": s, "columns": 0.0, "near": s, "robust": c} for c, s in answers]
 
     out = signal([g((1, 1), (1, 1)), g((1, 1), (0, 0.5)), g((0, 0.5), (0, 0.9)), g((0, 0.5), (0, 0.5))])
-    assert (out["binary"], out["shaped"], out["always wrong"]) == (0.25, 0.5, 0.5)
-    assert out["always wrong, shaped sees a difference"] == 0.25
+    assert (out["binary"]["learnable"], out["shaped"]["learnable"]) == (0.25, 0.5)
+    assert out["binary"]["spread"] == 0 < out["near"]["spread"]
+
+
+def test_nearness_counts_mistakes_not_style(db):
+    from sqlrl.rewards import nearness
+
+    gold = ('SELECT T1.name, count(*) FROM customer AS T1 JOIN orders AS T2 ON T1.id = T2.customer_id '
+            'WHERE T1.city = "Oslo" AND T2.amount > 6 GROUP BY T1.id ORDER BY count(*) DESC LIMIT 1')
+    same = ("select c.name, COUNT(*) AS n from orders o join customer c on o.customer_id = c.id "
+            "where o.amount > 6 and c.city = 'Oslo' group by c.id order by count(*) desc limit 1")
+    assert nearness(same, gold, db) == 1.0
+    one = nearness(same.replace("'Oslo'", "'Rome'"), gold, db)
+    wrong_table = nearness(same.replace("c.city", "o.city"), gold, db)
+    two = nearness(same.replace("'Oslo'", "'Rome'").replace("limit 1", ""), gold, db)
+    assert 1 > one == wrong_table > 0.8 and 0.5 > two > 0.35
+    assert nearness("SELECT 1", "SELECT count(*) FROM customer", db) == 0 == nearness("not sql (", gold, db)
+
+
+def test_lucky_answers_earn_less_than_right_ones(spider, db):
+    from sqlrl.rewards import near
+    from sqlrl.variants import make_variants, variants
+
+    make_variants([db])
+    assert len(variants(db)) == 3
+
+    def r(sql, gold):
+        return near(score(format_answer(sql), db, gold))
+
+    gold = "SELECT count(*) FROM customer"
+    assert r("SELECT count(id) FROM customer", gold) == 1.0
+    assert r("SELECT count(*) FROM orders", gold) == 0.5            # both tables happen to have 3 rows
+    assert r("SELECT 3", gold) == 0.5
+    assert 0 < r("SELECT max(id) - 1 FROM customer", gold) <= 0.4
+    join = "SELECT count(*) FROM orders AS o JOIN customer AS c ON o.customer_id = c.id"
+    assert r("SELECT count(*) FROM orders", join) == 1.0             # the join changes nothing, so this is right

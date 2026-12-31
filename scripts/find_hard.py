@@ -4,14 +4,17 @@ A question it always gets right gives every sample the same reward, so GRPO lear
 """
 import argparse
 import json
+import random
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from transformers import AutoTokenizer
 
+from scripts.mistakes import kind
 from sqlrl.data import download, fits, for_grpo, load_split, sample
-from sqlrl.rewards import binary, score, shaped
+from sqlrl.rewards import REWARDS, score
+from sqlrl.variants import make_variants
 
 
 def generate_vllm(model, prompts, n, max_new_tokens):
@@ -24,19 +27,21 @@ def generate_vllm(model, prompts, n, max_new_tokens):
 
 
 def signal(groups: list[list[dict]]) -> dict:
-    """Share of questions each reward can learn from: those where it does not score every answer the same."""
-    def varies(g, reward):
-        values = [reward(s) for s in g]
-        return max(values) - min(values) > 0.01
+    """How much each reward can teach, measured on saved answers.
 
-    n = len(groups)
-    wrong = [s for g in groups for s in g if not s["correct"]]
-    return {"binary": sum(varies(g, binary) for g in groups) / n,
-            "shaped": sum(varies(g, shaped) for g in groups) / n,
-            "always wrong": sum(not any(s["correct"] for s in g) for g in groups) / n,
-            "always wrong, shaped sees a difference":
-                sum(not any(s["correct"] for s in g) and varies(g, shaped) for g in groups) / n,
-            "schema score of wrong answers": sum(s["schema"] for s in wrong) / max(1, len(wrong))}
+    learnable: questions where it does not give every answer the same reward
+    spread:    average gap between a wrong answer and the average wrong answer to the same question
+    """
+    out = {}
+    for name, reward in REWARDS.items():
+        values = [[reward(s) for s in g] for g in groups]
+        gaps = []
+        for g, v in zip(groups, values):
+            wrong = [x for s, x in zip(g, v) if not s["correct"]]
+            gaps += [abs(x - sum(wrong) / len(wrong)) for x in wrong]
+        out[name] = {"learnable": sum(max(v) - min(v) > 0.01 for v in values) / len(groups),
+                     "spread": sum(gaps) / max(1, len(gaps))}
+    return out
 
 
 def main(argv=None, generate=generate_vllm):
@@ -52,9 +57,14 @@ def main(argv=None, generate=generate_vllm):
     a = p.parse_args(argv)
     rows = for_grpo(load_split(download(a.data), a.split))
     rows = sample(fits(rows, AutoTokenizer.from_pretrained(a.model), a.max_prompt), a.limit)
+    make_variants(r["db_path"] for r in rows)
     answers = generate(a.model, [r["prompt"] for r in rows], a.samples, a.max_new_tokens)
     with ThreadPoolExecutor(8) as pool:
         groups = list(pool.map(lambda x: [score(t, x[0]["db_path"], x[0]["gold_sql"]) for t in x[1]], zip(rows, answers)))
+        wrong = Counter((s["sql"], r["gold_sql"], r["db_path"]) for r, g in zip(rows, groups) for s in g if not s["correct"])
+        kinds = Counter()
+        for k, n in zip(pool.map(lambda x: kind(*x), wrong), wrong.values()):
+            kinds[k] += n
     right = [sum(int(s["correct"]) for s in g) for g in groups]
     out = Path(a.out)
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -67,9 +77,18 @@ def main(argv=None, generate=generate_vllm):
     for k, n in sorted(Counter(right).items()):
         print(f"  {k}/{a.samples}: {n:5d}  ({100 * n / len(rows):.0f}%)")
     print(f"Hard questions: {sum(k < a.samples for k in right)}")
-    print("What each reward could learn from:")
+    print(f"Kinds of wrong answers ({sum(kinds.values())} in total):")
+    for k, n in kinds.most_common():
+        print(f"  {n:6d}  {100 * n / sum(kinds.values()):3.0f}%  {k}")
+    print("What each reward could teach:\n  reward   learnable questions   spread among wrong answers")
     for k, v in signal(groups).items():
-        print(f"  {k:40s} {v:.2f}" if "score" in k else f"  {k:40s} {100 * v:.1f}% of questions")
+        print(f"  {k:8s} {100 * v['learnable']:12.1f}%   {v['spread']:18.3f}")
+    lucky = {(s["sql"], r["gold_sql"]): r["question"] for r, g in zip(rows, groups) for s in g
+             if s["correct"] and not s["robust"]}
+    total = sum(int(s["correct"] and not s["robust"]) for g in groups for s in g)
+    print(f"Right rows, but wrong on smaller copies of the database: {total} of {sum(right)} right answers")
+    for (sql, gold), question in random.Random(0).sample(sorted(lucky.items()), min(8, len(lucky))):
+        print(f"\n  {question}\n    gold: {gold}\n    pred: {sql}")
 
 
 if __name__ == "__main__":

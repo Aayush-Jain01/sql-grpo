@@ -67,7 +67,7 @@ def main(argv=None):
         log = [r for r in json.loads(Path(a.log).read_text()) if "reward" in r]
         k = max(1, len(log) // 6)
         print("\nTraining, averaged over blocks of steps:")
-        for key in ("reward", "sql/correct", "sql/runs", "sql/schema", "sql/columns", "frac_reward_zero_std", "entropy"):
+        for key in ("reward", "sql/correct", "sql/runs", "sql/schema", "sql/columns", "sql/robust", "sql/near", "frac_reward_zero_std", "entropy"):
             blocks = [[r[key] for r in log[s:s + k] if key in r] for s in range(0, len(log), k)]
             print(f"  {key:22s}", " ".join(f"{sum(b) / len(b):.3f}" for b in blocks if b))
 

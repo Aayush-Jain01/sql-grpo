@@ -1,4 +1,4 @@
-"""Two rewards for GRPO. Comparing them is the main experiment of this project.
+"""Rewards for GRPO. Comparing them is the main experiment of this project.
 
 binary: 1 if the query returns the right rows, otherwise 0
 shaped: the same 1 for a correct answer, and up to 0.4 for a wrong one:
@@ -7,11 +7,17 @@ shaped: the same 1 for a correct answer, and up to 0.4 for a wrong one:
         The weights follow the mistakes: after binary GRPO, about 60% of wrong answers read the wrong tables or
         columns, and only 7% returned the wrong number of output columns.
         Nothing for merely running: binary GRPO already improved that without improving accuracy much.
+        It tied with binary: most wrong answers scored about the same, so it rarely told them apart.
+near:   counts the mistakes against the reference query, piece by piece (columns, tables, joins, filters, grouping...)
+        wrong: 0.4 for one mistake, halved for every further one, times the share of pieces that are right
+        lucky: 0.5 for the right rows from a query that fails on smaller copies of the database
+        right: 1
 """
 from __future__ import annotations
 
 import os
 import sqlite3
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from functools import lru_cache
 
@@ -20,8 +26,10 @@ from sqlglot import exp
 
 from .executor import column_overlap, is_ordered, run_gold, run_sql, same_result
 from .prompts import extract_sql
+from .variants import holds_up
 
 W_SCHEMA, W_COLUMNS = 0.3, 0.1  # must stay well below 1, or partial credit beats being right
+W_NEAR, W_LUCKY = 0.4, 0.5
 
 
 def tables_in(sql: str) -> set[str]:
@@ -78,16 +86,105 @@ def schema_used(sql: str, db_path: str) -> set:
     return used
 
 
+def _resolved(tree, db_path: str):
+    """A copy of the query with every column written as table.column, so that alias names do not matter."""
+    schema = db_columns(db_path)
+    tree = tree.copy()
+    sources = {}
+    for t in tree.find_all(exp.Table):
+        sources.setdefault(id(t.parent_select), {})[t.alias_or_name.lower()] = t.name.lower()
+    for c in list(tree.find_all(exp.Column)):
+        name, owner = c.name.lower(), c.table.lower()
+        scopes, s = [], c.parent_select
+        while s is not None:
+            scopes.append(sources.get(id(s), {}))
+            s = s.parent_select
+        if owner:
+            table = next((x[owner] for x in scopes if owner in x), owner)
+        else:
+            table = next((t for x in scopes for t in x.values() if name in schema.get(t, ())), "")
+            if not table and c.this.quoted:  # a "string" in double quotes
+                c.replace(exp.Literal.string(c.name))
+                continue
+        c.replace(exp.column(name, table=table or None))
+    return tree
+
+
+def _text_of(node) -> str:
+    node = node.copy()
+    if isinstance(node, exp.Alias):
+        node = node.this
+    if isinstance(node, (exp.EQ, exp.NEQ)):
+        sides = sorted((_text_of(node.this), _text_of(node.expression)))
+        return f"{type(node).__name__}({', '.join(sides)})"
+    # a subquery's own pieces are counted separately
+    for sub in list(node.find_all(exp.Select)):
+        if sub is not node and sub.parent is not None:
+            sub.replace(exp.Var(this="SUBQUERY"))
+    return node.sql(dialect="sqlite", normalize=True, comments=False)
+
+
+def pieces(sql: str, db_path: str) -> Counter:
+    """The parts of a query: tables, output columns, join and filter conditions, grouping, sorting, limits."""
+    try:
+        tree = _resolved(sqlglot.parse_one(sql, read="sqlite"), str(db_path))
+        out = Counter(("table", t.name.lower()) for t in tree.find_all(exp.Table))
+        for kind in (exp.Union, exp.Except, exp.Intersect):
+            out[("set", kind.__name__)] += sum(1 for _ in tree.find_all(kind))
+        for s in tree.find_all(exp.Select):
+            out.update(("select", _text_of(e)) for e in s.expressions)
+            out[("distinct", "")] += bool(s.args.get("distinct"))
+            for join in s.args.get("joins") or []:
+                if join.args.get("on"):
+                    out.update(("condition", _text_of(e)) for e in _split(join.args["on"]))
+            for clause in ("where", "having"):
+                if s.args.get(clause):
+                    out.update(("condition", _text_of(e)) for e in _split(s.args[clause].this))
+            if s.args.get("group"):
+                out.update(("group", _text_of(e)) for e in s.args["group"].expressions)
+        for o in tree.find_all(exp.Ordered):
+            out[("order", _text_of(o.this) + (" desc" if o.args.get("desc") else ""))] += 1
+        for limit in tree.find_all(exp.Limit):
+            out[("limit", _text_of(limit.expression))] += 1
+        return +out
+    except Exception:
+        return Counter()
+
+
+def _split(condition) -> list:
+    return list(condition.flatten()) if isinstance(condition, exp.And) else [condition]
+
+
+def nearness(sql: str, gold_sql: str, db_path: str) -> float:
+    """1 for a single mistake in an otherwise right query, halved for every further mistake."""
+    a, b = pieces(sql, db_path), _gold_pieces(gold_sql, str(db_path))
+    shared, size = sum((a & b).values()), sum(a.values()) + sum(b.values())
+    if not shared:
+        return 0.0
+    mistakes = max(sum(a.values()), sum(b.values())) - shared  # swapping one piece for another counts once
+    return (2 * shared / size) * 0.5 ** max(0, mistakes - 1)
+
+
+@lru_cache(maxsize=20_000)
+def _gold_pieces(sql: str, db_path: str) -> Counter:
+    return pieces(sql, db_path)
+
+
 def f1(a: set, b: set) -> float:
     return 2 * len(a & b) / (len(a) + len(b)) if a and b else 0.0
 
 
 def score(text: str, db_path: str, gold_sql: str) -> dict:
-    sql = extract_sql(text)
-    out = {"sql": sql, "correct": 0.0, "runs": 0.0, "tables": 0.0, "schema": 0.0, "columns": 0.0, "error": None}
+    return dict(_score(extract_sql(text), str(db_path), gold_sql))
+
+
+@lru_cache(maxsize=50_000)  # samples repeat the same query often
+def _score(sql: str, db_path: str, gold_sql: str) -> dict:
+    out = {"sql": sql, "correct": 0.0, "runs": 0.0, "tables": 0.0, "schema": 0.0, "columns": 0.0, "near": 0.0, "robust": 0.0, "error": None}
     gold = run_gold(str(db_path), gold_sql)
     pred = run_sql(db_path, sql)
     out["schema"] = f1(schema_used(sql, db_path), schema_used(gold_sql, db_path))
+    out["near"] = nearness(sql, gold_sql, db_path)
     if not pred.ok or not gold.ok:
         out["error"] = pred.error or f"gold failed: {gold.error}"
         return out
@@ -96,6 +193,7 @@ def score(text: str, db_path: str, gold_sql: str) -> dict:
     out["tables"] = len(a & b) / len(a | b) if a | b else 0.0
     out["columns"] = column_overlap(pred.rows, gold.rows)
     out["correct"] = float(same_result(pred.rows, gold.rows, is_ordered(gold_sql)))
+    out["robust"] = float(bool(out["correct"]) and holds_up(sql, gold_sql, db_path))
     return out
 
 
@@ -110,19 +208,28 @@ def shaped(s: dict) -> float:
     return s["schema"] * (W_SCHEMA + W_COLUMNS * s["columns"])
 
 
+def near(s: dict) -> float:
+    if s["correct"]:
+        return 1.0 if s["robust"] else W_LUCKY
+    return W_NEAR * s["near"]
+
+
 def _text(completion) -> str:
     return completion if isinstance(completion, str) else completion[-1]["content"]
 
 
+REWARDS = {"binary": binary, "shaped": shaped, "near": near}
+
+
 def make_reward(kind: str):
     """Reward function in the form TRL's GRPOTrainer expects."""
-    combine = {"binary": binary, "shaped": shaped}[kind]
+    combine = REWARDS[kind]
     pool = ThreadPoolExecutor(max_workers=min(16, (os.cpu_count() or 4) * 2))
 
     def reward(completions, db_path, gold_sql, log_metric=None, **_):
         scores = list(pool.map(score, map(_text, completions), db_path, gold_sql))
         if log_metric:  # log true accuracy next to the reward: if they part ways, it is reward hacking
-            for key in ("correct", "runs", "schema", "columns"):
+            for key in ("correct", "robust", "runs", "schema", "columns", "near"):
                 log_metric(f"sql/{key}", sum(s[key] for s in scores) / len(scores))
         return [combine(s) for s in scores]
 

@@ -36,7 +36,7 @@ def test_full_pipeline(spider, tiny_model, tmp_path):
     train_sft.main(["--model", tiny_model, "--data", data, "--out", str(runs / "sft"), "--max-steps", "2", "--batch", "2"])
     find_hard.main(["--model", str(runs / "sft/merged"), "--data", data, "--out", str(runs / "hard.json"), "--samples", "2"],
                    generate=lambda model, prompts, n, _: [["no idea"] * n for _ in prompts])
-    for reward in ("binary", "shaped"):
+    for reward in ("binary", "shaped", "near"):
         train_grpo.main(["--reward", reward, "--model", str(runs / "sft/merged"), "--data", data, "--out",
                          str(runs / f"grpo-{reward}"), "--hard", str(runs / "hard.json"), "--steps", "2", "--samples", "2", "--questions", "2",
                          "--accumulate", "1", "--max-new-tokens", "8", "--save-steps", "1"])
