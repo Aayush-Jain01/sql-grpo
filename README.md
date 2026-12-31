@@ -22,6 +22,7 @@ No runs yet. `python scripts/report.py` fills this in from `results/`.
 |---|---|---|
 | Binary | 1 | 0 |
 | Near | 1 | up to 0.4 for one mistake, about half as much for each further mistake |
+| Parts | 1 | 0, but the push against the query is aimed at its wrong parts |
 | Shaped | 1 | up to 0.4: reading the right tables and columns (0.3, even if the query crashes), then returning the right output columns (0.1, scaled by the first part) |
 
 ## Design choices
@@ -30,6 +31,7 @@ No runs yet. `python scripts/report.py` fills this in from `results/`.
 - **Model-written SQL is untrusted.** Queries run read-only, SELECT only, with limits on time, rows and value size.
 - **The reward follows the mistakes.** `mistakes.py` sorts every wrong validation answer. After binary GRPO, 172 of 280 read the wrong tables or columns, so that is what most of the partial credit is for.
 - **Counting mistakes instead of measuring overlap.** The shaped reward tied with binary. Most of its wrong answers scored about the same, so it seldom said which was closer. The near reward compares the pieces of the query (tables, columns, joins, filters, grouping) and drops by about half with each mistake.
+- **Part-by-part credit that is hard to game.** The parts version splits a wrong query into tables, columns, conditions and so on, compares it with the closest right query, and moves the push onto the parts that differ. Accuracy alone decides whether an answer is good. No part of a wrong answer is ever rewarded, and if the wrong part can't be found the push is spread evenly, as in plain GRPO. Inspired by clause-level rewards in [EXPO-SQL](https://aclanthology.org/2026.findings-acl.1107.pdf).
 - **Lucky answers are rare.** Small tables can let a wrong query return the right rows, so `mistakes.py` reruns right answers on three smaller copies of each database. On validation, 12 of 887 failed, and several of those were debatable, so the reward ignores this.
 - **Hard questions only.** In the first run, most questions soon gave 8 identical rewards, which teaches nothing. `find_hard.py` drops training questions the SFT model always gets right.
 - **Partial credit keeps its size.** TRL divides rewards by their spread within each question, so when all 8 answers are wrong, 0.02 against 0 counts for more than a correct answer. That scaling is off for both rewards.

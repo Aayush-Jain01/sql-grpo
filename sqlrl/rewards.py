@@ -92,7 +92,7 @@ def _resolved(tree, db_path: str):
     for t in tree.find_all(exp.Table):
         sources.setdefault(id(t.parent_select), {})[t.alias_or_name.lower()] = t.name.lower()
     for c in list(tree.find_all(exp.Column)):
-        name, owner = c.name.lower(), c.table.lower()
+        name, owner, new = c.name.lower(), c.table.lower(), None
         scopes, s = [], c.parent_select
         while s is not None:
             scopes.append(sources.get(id(s), {}))
@@ -102,9 +102,13 @@ def _resolved(tree, db_path: str):
         else:
             table = next((t for x in scopes for t in x.values() if name in schema.get(t, ())), "")
             if not table and c.this.quoted:  # a "string" in double quotes
-                c.replace(exp.Literal.string(c.name))
-                continue
-        c.replace(exp.column(name, table=table or None))
+                new = exp.Literal.string(c.name)
+        if new is None:
+            new = exp.column(name, table=table or None)
+        spans = _spans(c)
+        if spans:  # remember where it stood in the text
+            new.meta.update(start=min(a for a, _ in spans), end=max(b for _, b in spans))
+        c.replace(new)
     return tree
 
 
@@ -122,31 +126,47 @@ def _text_of(node) -> str:
     return node.sql(dialect="sqlite", normalize=True, comments=False)
 
 
-def pieces(sql: str, db_path: str) -> Counter:
-    """The parts of a query: tables, output columns, join and filter conditions, grouping, sorting, limits."""
+def _spans(node) -> list[tuple[int, int]]:
+    return [(n.meta["start"], n.meta["end"]) for n in node.walk() if "start" in n.meta]
+
+
+def _place(node) -> set:
+    """Character positions a piece covers in the query text, without any subquery inside it."""
+    spans = _spans(node)
+    if not spans:
+        return set()
+    place = set(range(min(a for a, _ in spans), max(b for _, b in spans) + 1))
+    for sub in node.find_all(exp.Select):
+        if sub is not node and (inner := _spans(sub)):
+            place -= set(range(min(a for a, _ in inner), max(b for _, b in inner) + 1))
+    return place
+
+
+def located_pieces(sql: str, db_path: str) -> list[tuple[tuple, set]]:
+    """The parts of a query and where each one stands: tables, output columns, conditions, grouping, sorting, limits."""
     try:
         tree = _resolved(sqlglot.parse_one(sql, read="sqlite"), str(db_path))
-        out = Counter(("table", t.name.lower()) for t in tree.find_all(exp.Table))
+        out = [(("table", n.name.lower()), n) for n in tree.find_all(exp.Table)]
         for kind in (exp.Union, exp.Except, exp.Intersect):
-            out[("set", kind.__name__)] += sum(1 for _ in tree.find_all(kind))
+            out += [(("set", kind.__name__), None) for _ in tree.find_all(kind)]
         for s in tree.find_all(exp.Select):
-            out.update(("select", _text_of(e)) for e in s.expressions)
-            out[("distinct", "")] += bool(s.args.get("distinct"))
-            for join in s.args.get("joins") or []:
-                if join.args.get("on"):
-                    out.update(("condition", _text_of(e)) for e in _split(join.args["on"]))
-            for clause in ("where", "having"):
-                if s.args.get(clause):
-                    out.update(("condition", _text_of(e)) for e in _split(s.args[clause].this))
+            out += [(("select", _text_of(e)), e) for e in s.expressions]
+            if s.args.get("distinct"):
+                out.append((("distinct", ""), None))
+            conditions = [j.args["on"] for j in s.args.get("joins") or [] if j.args.get("on")]
+            conditions += [s.args[c].this for c in ("where", "having") if s.args.get(c)]
+            out += [(("condition", _text_of(e)), e) for c in conditions for e in _split(c)]
             if s.args.get("group"):
-                out.update(("group", _text_of(e)) for e in s.args["group"].expressions)
-        for o in tree.find_all(exp.Ordered):
-            out[("order", _text_of(o.this) + (" desc" if o.args.get("desc") else ""))] += 1
-        for limit in tree.find_all(exp.Limit):
-            out[("limit", _text_of(limit.expression))] += 1
-        return +out
+                out += [(("group", _text_of(e)), e) for e in s.args["group"].expressions]
+        out += [(("order", _text_of(o.this) + (" desc" if o.args.get("desc") else "")), o) for o in tree.find_all(exp.Ordered)]
+        out += [(("limit", _text_of(n.expression)), n) for n in tree.find_all(exp.Limit)]
+        return [(key, _place(n) if n is not None else set()) for key, n in out]
     except Exception:
-        return Counter()
+        return []
+
+
+def pieces(sql: str, db_path: str) -> Counter:
+    return Counter(key for key, _ in located_pieces(sql, db_path))
 
 
 def _split(condition) -> list:

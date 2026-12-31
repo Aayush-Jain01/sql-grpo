@@ -7,13 +7,14 @@ from transformers import AutoTokenizer
 from trl import GRPOConfig, GRPOTrainer
 
 from sqlrl.data import download, fits, for_grpo, load_split, only_hard
+from sqlrl.parts_trainer import PartsGRPOTrainer
 from sqlrl.rewards import make_reward
 from sqlrl.training import OnSave, TimeBudget, last_checkpoint, lora, model_dtype, precision, save_merged
 
 
 def main(argv=None, on_save=None):
     p = argparse.ArgumentParser()
-    p.add_argument("--reward", choices=["binary", "shaped", "near"], required=True)
+    p.add_argument("--reward", choices=["binary", "shaped", "near", "parts"], required=True)
     p.add_argument("--model", default="runs/sft/merged")
     p.add_argument("--data", default="data")
     p.add_argument("--out", default=None)
@@ -51,9 +52,10 @@ def main(argv=None, on_save=None):
         save_steps=a.save_steps, log_completions=False, report_to="none", seed=0,
         model_init_kwargs={"dtype": model_dtype()}, **precision(), **vllm,
     )
-    trainer = GRPOTrainer(
+    # parts: the reward is binary, but the push against a wrong answer is aimed at its wrong parts
+    trainer = (PartsGRPOTrainer if a.reward == "parts" else GRPOTrainer)(
         model=a.model, args=args, processing_class=tokenizer, peft_config=lora(a.rank),
-        reward_funcs=make_reward(a.reward),
+        reward_funcs=make_reward("binary" if a.reward == "parts" else a.reward),
         train_dataset=Dataset.from_list(rows),
         callbacks=[TimeBudget(a.minutes)] + ([OnSave(on_save)] if on_save else []),
     )

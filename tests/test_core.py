@@ -245,3 +245,57 @@ def test_lucky_answers_are_found(db):
     assert not holds_up("SELECT 3", gold, db)
     # the join changes nothing, so leaving it out is right
     assert holds_up("SELECT count(*) FROM orders", "SELECT count(*) FROM orders o JOIN customer c ON o.customer_id = c.id", db)
+
+
+def _split_words(text):
+    import re
+
+    return re.findall(r"\s*\w+|\s*[^\w\s]|\s+", text)
+
+
+def _blamed(sql, refs, db):
+    from sqlrl.blame import FLOOR, weights
+
+    text = format_answer(sql)
+    tokens = _split_words(text)
+    assert "".join(tokens) == text
+    w = weights(tokens, text, refs, db)
+    assert len(w) == len(tokens) and sum(w) <= len(w) + 1e-6 and min(w) > 0
+    return None if len(set(w)) == 1 else " ".join("".join(t for t, x in zip(tokens, w) if x > FLOOR).split())
+
+
+def test_blame_lands_on_the_wrong_part(db):
+    gold = "SELECT name FROM customer WHERE city = 'Oslo' ORDER BY name LIMIT 1"
+    assert _blamed(gold.replace("Oslo", "Rome"), [gold], db) == "city = 'Rome'"
+    assert _blamed(gold.replace("name FROM", "id FROM"), [gold], db) == "id"
+    assert _blamed(gold.replace("LIMIT 1", "LIMIT 2"), [gold], db) == "2"
+    join = "SELECT T1.name FROM customer AS T1 JOIN orders AS T2 ON T1.id = T2.customer_id WHERE T1.city = 'Oslo'"
+    assert _blamed(join.replace("T1.city", "T2.city"), [join], db) == "T2.city = 'Oslo'"
+    # the mistake is inside the subquery, so the condition around it is not blamed
+    nested = "SELECT name FROM customer WHERE id IN (SELECT customer_id FROM orders WHERE amount > 6)"
+    assert _blamed(nested.replace("6", "9"), [nested], db) == "amount > 9"
+
+
+def test_blame_is_even_when_the_wrong_part_is_unknown(db):
+    gold = "SELECT name FROM customer WHERE city = 'Oslo'"
+    assert _blamed("SELECT name FROM customer", [gold], db) is None          # something is only missing
+    assert _blamed("SELECT ((( FROM", [gold], db) is None                    # does not parse
+    assert _blamed("SELECT 1", [gold], db) is None                           # nothing in common
+    # a right answer from the same group, written another way, is a better guide than the reference
+    other = "SELECT T1.name FROM customer AS T1 WHERE T1.id IN (1, 3)"
+    assert _blamed("SELECT T1.name FROM customer AS T1 WHERE T1.id IN (1, 3) LIMIT 1", [gold, other], db) == "1"
+
+
+def test_blame_cannot_be_gamed(db):
+    """Whatever the text, no token gets a negative weight (which would reward it) and the total never grows."""
+    import random
+
+    from sqlrl.blame import CAP, weights
+
+    rng = random.Random(0)
+    gold = "SELECT T1.name, count(*) FROM customer AS T1 JOIN orders AS T2 ON T1.id = T2.customer_id GROUP BY T1.id"
+    words = _split_words(gold) + [" customer", " orders", " (", ")", " AND", " WHERE", " 'x'", '"', "é", "\n", "```", ";", "--", "/*"]
+    for _ in range(400):
+        tokens = [rng.choice(words) if rng.random() < 0.3 else t for t in _split_words(format_answer(gold))]
+        w = weights(tokens, "".join(tokens), [gold], db)
+        assert len(w) == len(tokens) and all(0 < x <= CAP for x in w) and sum(w) <= len(w) + 1e-6

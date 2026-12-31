@@ -36,7 +36,7 @@ def test_full_pipeline(spider, tiny_model, tmp_path):
     train_sft.main(["--model", tiny_model, "--data", data, "--out", str(runs / "sft"), "--max-steps", "2", "--batch", "2"])
     find_hard.main(["--model", str(runs / "sft/merged"), "--data", data, "--out", str(runs / "hard.json"), "--samples", "2"],
                    generate=lambda model, prompts, n, _: [["no idea"] * n for _ in prompts])
-    for reward in ("binary", "shaped", "near"):
+    for reward in ("binary", "shaped", "near", "parts"):
         train_grpo.main(["--reward", reward, "--model", str(runs / "sft/merged"), "--data", data, "--out",
                          str(runs / f"grpo-{reward}"), "--hard", str(runs / "hard.json"), "--steps", "2", "--samples", "2", "--questions", "2",
                          "--accumulate", "1", "--max-new-tokens", "8", "--save-steps", "1"])
@@ -85,3 +85,42 @@ def test_evaluation_ignores_the_models_own_sampling_defaults(tiny_model, tmp_pat
     config.write_text(j.dumps(settings | {"do_sample": True, "repetition_penalty": 5.0, "top_k": 5}))
     prompts = [[{"role": "user", "content": f"question {i}"}] for i in range(3)]
     assert generate_hf(str(altered), prompts, 12, 3) == generate_hf(tiny_model, prompts, 12, 3)
+
+
+def test_parts_trainer_only_moves_the_push(spider, tiny_model, tmp_path, monkeypatch):
+    """Right answers keep their push, wrong ones never get a positive one, and training on it runs."""
+    import torch
+    from trl import GRPOTrainer
+
+    from scripts import train_grpo
+    from sqlrl import parts_trainer
+
+    right, wrong = "```sql\nSELECT count(*) FROM customer\n```", "```sql\nSELECT count(*) FROM orders WHERE id = 1\n```"
+    plain, seen = GRPOTrainer._generate_and_score_completions, []
+
+    def fixed(self, inputs):
+        out = plain(self, inputs)
+        n = len(inputs)
+        ids = [self._tokenizer(right if i % 2 else wrong)["input_ids"] + [self._tokenizer.eos_token_id] for i in range(n)]
+        width = max(map(len, ids)) + 40  # padding that TRL trims later
+        out["completion_ids"] = torch.tensor([x + [self._tokenizer.pad_token_id] * (width - len(x)) for x in ids])
+        out["completion_mask"] = torch.tensor([[1] * len(x) + [0] * (width - len(x)) for x in ids])
+        out["advantages"] = torch.tensor([0.5 if i % 2 else -0.5 for i in range(n)])
+        for key in ("old_per_token_logps", "ref_per_token_logps", "sampling_per_token_logps"):
+            out.pop(key, None)
+        for x in inputs:
+            x["gold_sql"] = "SELECT count(*) FROM customer"
+        return out
+
+    monkeypatch.setattr(GRPOTrainer, "_generate_and_score_completions", fixed)
+    original = parts_trainer.PartsGRPOTrainer._generate_and_score_completions
+    monkeypatch.setattr(parts_trainer.PartsGRPOTrainer, "_generate_and_score_completions",
+                        lambda self, inputs: seen.append(original(self, inputs)) or seen[-1])
+    train_grpo.main(["--reward", "parts", "--model", tiny_model, "--data", str(spider.parent), "--out", str(tmp_path / "p"),
+                     "--steps", "1", "--samples", "2", "--questions", "2", "--accumulate", "1", "--max-new-tokens", "8"])
+    push, mask = seen[0]["advantages"], seen[0]["completion_mask"].bool()
+    assert torch.all(push[1][mask[1]] == 0.5)
+    assert push[0].max() < 0 and push[0][mask[0]].unique().numel() == 2
+    assert push[0][mask[0]].mean() >= -0.5 - 1e-6
+    log = json.loads((tmp_path / "p/log.json").read_text())
+    assert log[0]["parts/aimed"] == 1.0
