@@ -7,7 +7,8 @@ from pathlib import Path
 import numpy as np
 from scipy.stats import binomtest
 
-ORDER = ["base", "sft", "grpo-binary", "grpo-binary-hard", "grpo-shaped-hard"]
+ORDER = ["base", "sft", "grpo-binary", "grpo-binary-hard", "grpo-binary-hard-800", "grpo-shaped-hard",
+         "grpo-near-hard", "grpo-parts-hard"]
 
 
 def paired(a, b, seed=0):

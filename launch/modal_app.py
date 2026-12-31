@@ -82,6 +82,21 @@ def mistakes(name: str, split: str = "val"):
     main(["--name", name, "--split", split, "--data", "/vol/data", "--results", "/vol/results"])
 
 
+@app.local_entrypoint()
+def final_test():
+    """The one run on the test set, once every choice has been made on validation.
+
+    The last three are the reward comparison, all trained for the same 800 steps.
+    """
+    jobs = [("base", ""), ("sft", ""), ("grpo-binary-hard", ""),
+            ("grpo-binary-hard-800", "/vol/runs/grpo-binary-hard/checkpoint-800"),
+            ("grpo-near-hard", ""), ("grpo-parts-hard", "")]
+    results = list(evaluate.starmap(jobs, kwargs={"split": "test"}, return_exceptions=True))
+    print("\nTest accuracy:")
+    for (label, _), r in zip(jobs, results):
+        print(f"  {label:28s}", f"{100 * r['accuracy']:.1f}%" if isinstance(r, dict) else f"failed: {r}")
+
+
 @app.function(gpu="A10", timeout=HOUR, **common)
 def find_hard(model: str = "sft", limit: int = 0, split: str = "train", out: str = ""):
     from scripts.find_hard import main
