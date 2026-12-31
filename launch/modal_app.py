@@ -83,27 +83,33 @@ def mistakes(name: str, split: str = "val"):
 
 
 @app.function(gpu="A10", timeout=HOUR, **common)
-def vote(name: str, split: str = "val", samples: int = 8, temperatures: str = "1.0", limit: int = 0):
+def vote(name: str, split: str = "val", samples: int = 8, temperatures: str = "1.0", limit: int = 0,
+         save_first: bool = False):
     from scripts.vote import main
 
-    main(["--name", name, "--model", resolve(name), "--split", split, "--data", "/vol/data", "--out", "/vol/results",
-          "--samples", str(samples), "--temperatures", *temperatures.split(",")]
-         + (["--limit", str(limit)] if limit else []))
+    source = "Qwen/Qwen2.5-Coder-1.5B-Instruct" if name == "base" else resolve(name)
+    out = main(["--name", name, "--model", source, "--split", split, "--data", "/vol/data", "--out", "/vol/results",
+                "--samples", str(samples), "--temperatures", *temperatures.split(",")]
+               + (["--save-first"] if save_first else []) + (["--limit", str(limit)] if limit else []))
     volume.commit()
+    return out
 
 
 @app.local_entrypoint()
 def final_test():
-    """The one run on the test set, once every choice has been made on validation.
-
-    The last three are the reward comparison, all trained for the same 800 steps.
-    """
-    jobs = [("base", ""), ("sft", ""), ("grpo-binary-hard", ""),
-            ("grpo-binary-hard-800", "/vol/runs/grpo-binary-hard/checkpoint-800"),
-            ("grpo-near-hard", ""), ("grpo-parts-hard", "")]
-    results = list(evaluate.starmap(jobs, kwargs={"split": "test"}, return_exceptions=True))
+    """The one run on the test set, once every choice has been made on validation."""
+    options = {"kwargs": {"split": "test"}, "return_exceptions": True}
+    main_models = [("base",), ("sft",), ("grpo-binary-hard",)]
+    voted = list(vote.starmap(main_models, kwargs={"split": "test", "save_first": True}, return_exceptions=True))
+    # the reward comparison: the same 800 steps for each
+    rewards = [("grpo-binary-hard-800", "/vol/runs/grpo-binary-hard/checkpoint-800"), ("grpo-near-hard", ""),
+               ("grpo-parts-hard", "")]
+    scored = list(evaluate.starmap(rewards, **options))
     print("\nTest accuracy:")
-    for (label, _), r in zip(jobs, results):
+    for (name,), r in zip(main_models, voted):
+        for label, acc in r.items() if isinstance(r, dict) else [(name, f"failed: {r}")]:
+            print(f"  {label:28s}", acc if isinstance(acc, str) else f"{100 * acc:.1f}%")
+    for (label, _), r in zip(rewards, scored):
         print(f"  {label:28s}", f"{100 * r['accuracy']:.1f}%" if isinstance(r, dict) else f"failed: {r}")
 
 

@@ -60,6 +60,7 @@ def main(argv=None, generate=generate_vllm):
     p.add_argument("--limit", type=int, default=None)
     p.add_argument("--samples", type=int, default=8)
     p.add_argument("--temperatures", type=float, nargs="+", default=[1.0])
+    p.add_argument("--save-first", action="store_true", help="also save the first choices, as an ordinary evaluation")
     p.add_argument("--max-new-tokens", type=int, default=256)
     a = p.parse_args(argv)
 
@@ -71,6 +72,8 @@ def main(argv=None, generate=generate_vllm):
         return bool(score(text, r["db_path"], r["gold_sql"])["correct"])
 
     lines, out = [], {}
+    if a.save_first:
+        out[a.name] = save(rows, first, a.name, a.model, a.split, a.out, show=False)["accuracy"]
     with ThreadPoolExecutor(8) as pool:
         top = list(pool.map(right, rows, first))
         lines.append(("first choice", sum(top) / len(rows), 0, 0))

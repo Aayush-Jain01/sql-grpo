@@ -133,7 +133,8 @@ def test_vote_script(spider, tmp_path, capsys):
         return ["SELECT nme FROM customer"] * len(prompts), {t: [["SELECT count(*) FROM customer"] * n for _ in prompts] for t in temperatures}
 
     out = vote.main(["--name", "m", "--model", "x", "--data", str(spider.parent), "--out", str(tmp_path), "--samples", "3",
-                     "--temperatures", "1.0", "1.5"], generate=generate)
+                     "--temperatures", "1.0", "1.5", "--save-first"], generate=generate)
+    assert out.pop("m") == 0 and json.loads((tmp_path / "val-m.json").read_text())["summary"]["runs"] == 0
     assert set(out) == {"m-vote", "m-fix", "m-vote-t1.5", "m-fix-t1.5"}
     saved = json.loads((tmp_path / "val-m-vote.json").read_text())
     assert saved["summary"]["runs"] == 1.0 and saved["summary"]["accuracy"] == out["m-vote"]

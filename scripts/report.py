@@ -8,7 +8,7 @@ import numpy as np
 from scipy.stats import binomtest
 
 ORDER = ["base", "sft", "grpo-binary", "grpo-binary-hard", "grpo-binary-hard-800", "grpo-shaped-hard",
-         "grpo-near-hard", "grpo-parts-hard"]
+         "grpo-near-hard", "grpo-parts-hard", "base-vote", "sft-vote", "grpo-binary-hard-vote"]
 
 
 def paired(a, b, seed=0):
