@@ -83,10 +83,11 @@ def mistakes(name: str, split: str = "val"):
 
 
 @app.function(gpu="A10", timeout=HOUR, **common)
-def find_hard(model: str = "sft", limit: int = 0):
+def find_hard(model: str = "sft", limit: int = 0, split: str = "train", out: str = ""):
     from scripts.find_hard import main
 
-    main(["--model", resolve(model), "--data", "/vol/data", "--out", "/vol/runs/hard.json"]
+    main(["--model", resolve(model), "--data", "/vol/data", "--split", split,
+          "--out", f"/vol/runs/{out or ('hard' if split == 'train' else 'signal-' + split)}.json"]
          + (["--limit", str(limit)] if limit else []))
     volume.commit()
 

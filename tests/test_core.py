@@ -203,3 +203,14 @@ def test_mistake_counts(spider, tmp_path, capsys):
     (tmp_path / "val-m.json").write_text(json.dumps({"records": records}))
     assert main(["--name", "m", "--data", str(spider.parent), "--results", str(tmp_path)]) == {
         "crash: other": 1, "crash: real column, wrong table": 1}
+
+
+def test_signal_counts_what_each_reward_can_learn_from():
+    from scripts.find_hard import signal
+
+    def g(*answers):
+        return [{"correct": c, "schema": s, "columns": 0.0} for c, s in answers]
+
+    out = signal([g((1, 1), (1, 1)), g((1, 1), (0, 0.5)), g((0, 0.5), (0, 0.9)), g((0, 0.5), (0, 0.5))])
+    assert (out["binary"], out["shaped"], out["always wrong"]) == (0.25, 0.5, 0.5)
+    assert out["always wrong, shaped sees a difference"] == 0.25
