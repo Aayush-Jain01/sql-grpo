@@ -10,7 +10,6 @@ shaped: the same 1 for a correct answer, and up to 0.4 for a wrong one:
         It tied with binary: most wrong answers scored about the same, so it rarely told them apart.
 near:   counts the mistakes against the reference query, piece by piece (columns, tables, joins, filters, grouping...)
         wrong: 0.4 for one mistake, halved for every further one, times the share of pieces that are right
-        lucky: 0.5 for the right rows from a query that fails on smaller copies of the database
         right: 1
 """
 from __future__ import annotations
@@ -26,10 +25,9 @@ from sqlglot import exp
 
 from .executor import column_overlap, is_ordered, run_gold, run_sql, same_result
 from .prompts import extract_sql
-from .variants import holds_up
 
 W_SCHEMA, W_COLUMNS = 0.3, 0.1  # must stay well below 1, or partial credit beats being right
-W_NEAR, W_LUCKY = 0.4, 0.5
+W_NEAR = 0.4
 
 
 def tables_in(sql: str) -> set[str]:
@@ -180,7 +178,7 @@ def score(text: str, db_path: str, gold_sql: str) -> dict:
 
 @lru_cache(maxsize=50_000)  # samples repeat the same query often
 def _score(sql: str, db_path: str, gold_sql: str) -> dict:
-    out = {"sql": sql, "correct": 0.0, "runs": 0.0, "tables": 0.0, "schema": 0.0, "columns": 0.0, "near": 0.0, "robust": 0.0, "error": None}
+    out = {"sql": sql, "correct": 0.0, "runs": 0.0, "tables": 0.0, "schema": 0.0, "columns": 0.0, "near": 0.0, "error": None}
     gold = run_gold(str(db_path), gold_sql)
     pred = run_sql(db_path, sql)
     out["schema"] = f1(schema_used(sql, db_path), schema_used(gold_sql, db_path))
@@ -193,7 +191,6 @@ def _score(sql: str, db_path: str, gold_sql: str) -> dict:
     out["tables"] = len(a & b) / len(a | b) if a | b else 0.0
     out["columns"] = column_overlap(pred.rows, gold.rows)
     out["correct"] = float(same_result(pred.rows, gold.rows, is_ordered(gold_sql)))
-    out["robust"] = float(bool(out["correct"]) and holds_up(sql, gold_sql, db_path))
     return out
 
 
@@ -210,7 +207,7 @@ def shaped(s: dict) -> float:
 
 def near(s: dict) -> float:
     if s["correct"]:
-        return 1.0 if s["robust"] else W_LUCKY
+        return 1.0
     return W_NEAR * s["near"]
 
 
@@ -229,7 +226,7 @@ def make_reward(kind: str):
     def reward(completions, db_path, gold_sql, log_metric=None, **_):
         scores = list(pool.map(score, map(_text, completions), db_path, gold_sql))
         if log_metric:  # log true accuracy next to the reward: if they part ways, it is reward hacking
-            for key in ("correct", "robust", "runs", "schema", "columns", "near"):
+            for key in ("correct", "runs", "schema", "columns", "near"):
                 log_metric(f"sql/{key}", sum(s[key] for s in scores) / len(scores))
         return [combine(s) for s in scores]
 

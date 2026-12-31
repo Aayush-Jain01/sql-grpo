@@ -212,7 +212,7 @@ def test_signal_counts_what_each_reward_can_teach():
     from scripts.find_hard import signal
 
     def g(*answers):
-        return [{"correct": c, "schema": s, "columns": 0.0, "near": s, "robust": c} for c, s in answers]
+        return [{"correct": c, "schema": s, "columns": 0.0, "near": s} for c, s in answers]
 
     out = signal([g((1, 1), (1, 1)), g((1, 1), (0, 0.5)), g((0, 0.5), (0, 0.9)), g((0, 0.5), (0, 0.5))])
     assert (out["binary"]["learnable"], out["shaped"]["learnable"]) == (0.25, 0.5)
@@ -234,20 +234,14 @@ def test_nearness_counts_mistakes_not_style(db):
     assert nearness("SELECT 1", "SELECT count(*) FROM customer", db) == 0 == nearness("not sql (", gold, db)
 
 
-def test_lucky_answers_earn_less_than_right_ones(spider, db):
-    from sqlrl.rewards import near
-    from sqlrl.variants import make_variants, variants
+def test_lucky_answers_are_found(db):
+    from sqlrl.variants import holds_up, make_variants, variants
 
     make_variants([db])
     assert len(variants(db)) == 3
-
-    def r(sql, gold):
-        return near(score(format_answer(sql), db, gold))
-
     gold = "SELECT count(*) FROM customer"
-    assert r("SELECT count(id) FROM customer", gold) == 1.0
-    assert r("SELECT count(*) FROM orders", gold) == 0.5            # both tables happen to have 3 rows
-    assert r("SELECT 3", gold) == 0.5
-    assert 0 < r("SELECT max(id) - 1 FROM customer", gold) <= 0.4
-    join = "SELECT count(*) FROM orders AS o JOIN customer AS c ON o.customer_id = c.id"
-    assert r("SELECT count(*) FROM orders", join) == 1.0             # the join changes nothing, so this is right
+    assert holds_up("SELECT count(id) FROM customer", gold, db)
+    assert not holds_up("SELECT count(*) FROM orders", gold, db)    # both tables happen to have 3 rows
+    assert not holds_up("SELECT 3", gold, db)
+    # the join changes nothing, so leaving it out is right
+    assert holds_up("SELECT count(*) FROM orders", "SELECT count(*) FROM orders o JOIN customer c ON o.customer_id = c.id", db)

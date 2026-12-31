@@ -21,7 +21,7 @@ No runs yet. `python scripts/report.py` fills this in from `results/`.
 | Reward | Right rows | Otherwise |
 |---|---|---|
 | Binary | 1 | 0 |
-| Near | 1, or 0.5 if the query only matched by luck | up to 0.4 for one mistake, about half as much for each further mistake |
+| Near | 1 | up to 0.4 for one mistake, about half as much for each further mistake |
 | Shaped | 1 | up to 0.4: reading the right tables and columns (0.3, even if the query crashes), then returning the right output columns (0.1, scaled by the first part) |
 
 ## Design choices
@@ -30,7 +30,7 @@ No runs yet. `python scripts/report.py` fills this in from `results/`.
 - **Model-written SQL is untrusted.** Queries run read-only, SELECT only, with limits on time, rows and value size.
 - **The reward follows the mistakes.** `mistakes.py` sorts every wrong validation answer. After binary GRPO, 172 of 280 read the wrong tables or columns, so that is what most of the partial credit is for.
 - **Counting mistakes instead of measuring overlap.** The shaped reward tied with binary. Most of its wrong answers scored about the same, so it seldom said which was closer. The near reward compares the pieces of the query (tables, columns, joins, filters, grouping) and drops by about half with each mistake.
-- **Right or just lucky.** Small tables let a wrong query return the right rows. The near reward runs each right answer again on three smaller copies of the database.
+- **Lucky answers are rare.** Small tables can let a wrong query return the right rows, so `mistakes.py` reruns right answers on three smaller copies of each database. On validation, 12 of 887 failed, and several of those were debatable, so the reward ignores this.
 - **Hard questions only.** In the first run, most questions soon gave 8 identical rewards, which teaches nothing. `find_hard.py` drops training questions the SFT model always gets right.
 - **Partial credit keeps its size.** TRL divides rewards by their spread within each question, so when all 8 answers are wrong, 0.02 against 0 counts for more than a correct answer. That scaling is off for both rewards.
 - **A loophole closed before training.** `SELECT 1` earned partial credit whenever a count happened to be 1. Column credit now depends on reading the right data, and tests cover lazy queries.
