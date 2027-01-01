@@ -1,0 +1,180 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ask a database in English</title>
+<meta name="description" content="A 1.5B-parameter model, trained with SFT and GRPO, that turns questions into SQL.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@90..110,400..700&family=Spline+Sans+Mono:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root { --paper:#fff; --desk:#e9eef3; --ink:#16284a; --soft:#56657f; --rule:#c6d0dc; --mark:#ffe14d; --bad:#a61b1b; --go:#1f4fd8;
+  --sans:"Archivo",system-ui,sans-serif; --mono:"Spline Sans Mono",ui-monospace,Menlo,monospace; }
+* { box-sizing:border-box; }
+body { margin:0; background:var(--desk); color:var(--ink); font:400 16px/1.5 var(--sans); }
+a { color:var(--go); }
+:focus-visible { outline:3px solid var(--go); outline-offset:2px; }
+.top { background:var(--paper); border-bottom:1px solid var(--rule); padding:28px 32px 24px; }
+.inner { max-width:1240px; margin:0 auto; }
+main.inner, footer.inner { max-width:1304px; }
+h1 { font-size:30px; line-height:1.15; font-weight:650; margin:0 0 6px; letter-spacing:-.01em; }
+.lede { margin:0 0 20px; color:var(--soft); max-width:68ch; }
+form { display:grid; grid-template-columns:230px 1fr auto; gap:10px; }
+select, input, button { font:inherit; color:inherit; height:48px; border-radius:3px; }
+select, input { border:1px solid #8492a8; background:var(--paper); padding:0 14px; min-width:0; }
+button.ask { border:0; background:var(--ink); color:#fff; font-weight:600; padding:0 26px; cursor:pointer; }
+button.ask:disabled { background:#8492a8; cursor:progress; }
+.try { display:flex; flex-wrap:wrap; gap:6px 20px; margin-top:14px; }
+.try button { height:auto; border:0; background:none; padding:2px 0; color:var(--go); text-align:left; text-decoration:underline; text-underline-offset:3px; cursor:pointer; }
+main { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:32px; padding:28px 32px 48px; align-items:start; }
+h2 { font-size:18px; font-weight:650; margin:0 0 12px; }
+pre { margin:0; background:var(--paper); border-left:4px solid var(--ink); padding:16px 18px; font:400 14.5px/1.6 var(--mono); white-space:pre-wrap; overflow-wrap:anywhere; }
+pre b { font-weight:600; }
+.note { margin:12px 0 20px; color:var(--soft); max-width:62ch; }
+.note code { font:400 14px var(--mono); color:var(--bad); overflow-wrap:anywhere; }
+.bad { color:var(--bad); }
+.scroll { overflow:auto; max-height:460px; background:var(--paper); border:1px solid var(--rule); }
+.result { border-collapse:collapse; width:100%; font-size:15px; font-variant-numeric:tabular-nums; }
+.result th, .result td { padding:8px 14px; text-align:left; border-bottom:1px solid var(--rule); white-space:nowrap; }
+.result th { position:sticky; top:0; background:var(--ink); color:#fff; font-weight:600; }
+.result td.num, .result th.num { text-align:right; }
+.null { color:var(--soft); font-style:italic; }
+.tables { columns:2 200px; column-gap:14px; }
+.table { break-inside:avoid; background:var(--paper); border:1px solid var(--rule); margin:0 0 14px; font:400 13.5px/1.45 var(--mono); }
+.table header { display:flex; justify-content:space-between; gap:10px; padding:7px 10px; border-bottom:1px solid var(--rule); font-weight:600; overflow-wrap:anywhere; }
+.table header span { font:400 13px var(--sans); color:var(--soft); white-space:nowrap; }
+.table ul { list-style:none; margin:0; padding:5px 0; }
+.table li { padding:2px 10px; overflow-wrap:anywhere; }
+.table li small { font:400 12.5px var(--sans); color:var(--soft); }
+.answered .table:not(.read) { opacity:.45; }
+.table.read { border-color:var(--ink); }
+.table.read header { background:var(--ink); color:#fff; }
+.table.read header span { color:#d5ddea; }
+li.read { background:var(--mark); }
+li.read small { color:var(--ink); }
+footer { padding:0 32px 40px; color:var(--soft); }
+footer p { max-width:80ch; margin:0; }
+@media (max-width:820px) { .top, main { padding-left:18px; padding-right:18px; } footer { padding:0 18px 32px; } form { grid-template-columns:1fr; } main { grid-template-columns:minmax(0,1fr); } }
+@media (prefers-reduced-motion:no-preference) { .table, li { transition:opacity .25s, background-color .25s; } }
+</style>
+</head>
+<body>
+<div class="top"><div class="inner">
+  <h1>Ask a database in English</h1>
+  <p class="lede">A small language model writes the SQL, runs it and shows you the result. It never saw these databases during training.</p>
+  <form id="form">
+    <select id="db" aria-label="Database"></select>
+    <input id="q" aria-label="Question" maxlength="300" autocomplete="off" placeholder="Type a question about this database">
+    <button class="ask" id="go">Ask</button>
+  </form>
+  <div class="try" id="try" aria-label="Example questions"></div>
+</div></div>
+<main class="inner">
+  <section aria-live="polite"><h2 id="head">Answer</h2><div id="out"><p class="note">Pick an example above or type your own question. The tables and columns the model reads will light up in the database.</p></div></section>
+  <section><h2 id="dbname">Database</h2><div class="tables" id="tables"></div></section>
+</main>
+<footer class="inner"><p>Qwen2.5-Coder-1.5B-Instruct, fine-tuned with SFT and then GRPO. On 1,034 test questions it went from 65.1% to 75.0% correct with one query, and 77.3% with the retry used here, so some answers will be wrong. <a href="https://github.com/Aayush-Jain01/sql-grpo">Code and results</a>. Databases from <a href="https://yale-lily.github.io/spider">Spider</a>, CC BY-SA 4.0.</p></footer>
+<script>
+const $ = id => document.getElementById(id);
+const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+const WORDS = /\b(SELECT|DISTINCT|FROM|JOIN|LEFT|INNER|ON|AS|WHERE|AND|OR|NOT|IN|LIKE|BETWEEN|GROUP BY|ORDER BY|HAVING|LIMIT|ASC|DESC|EXCEPT|INTERSECT|UNION|COUNT|AVG|SUM|MIN|MAX|IS|NULL|EXISTS)\b/gi;
+let asking = 0, shown = 0;
+
+async function get(url, options) {
+  let reply;
+  try { reply = await fetch(url, options); } catch { throw new Error("The page couldn't reach the server. Check your connection and try again."); }
+  const body = await reply.json().catch(() => ({}));
+  if (!reply.ok) throw new Error(body.message || "Something went wrong on the server. Try again in a minute.");
+  return body;
+}
+const fail = e => $("out").replaceChildren(el("p", "note bad", e.message));
+
+async function open(name) {
+  const mine = ++shown;
+  asking++; busy(false);
+  const d = await get("/api/databases/" + encodeURIComponent(name));
+  if (mine !== shown) return;
+  $("dbname").textContent = d.title;
+  $("tables").classList.remove("answered");
+  $("tables").replaceChildren(...d.tables.map(t => {
+    const box = el("div", "table"), head = el("header", "", t.name), list = el("ul");
+    head.append(el("span", "", t.rows.toLocaleString() + (t.rows === 1 ? " row" : " rows")));
+    for (const c of t.columns) {
+      const li = el("li", "", c.name); li.dataset.c = c.name.toLowerCase();
+      if (c.link) li.append(el("small", "", "  links to " + c.link)); else if (c.key) li.append(el("small", "", "  key"));
+      list.append(li);
+    }
+    box.dataset.t = t.name.toLowerCase(); box.append(head, list); return box;
+  }));
+  $("try").replaceChildren(...d.questions.map(q => { const b = el("button", "", q); b.type = "button"; b.onclick = () => { $("q").value = q; ask(); }; return b; }));
+  $("q").value = "";
+  $("out").replaceChildren(el("p", "note", "Pick an example above or type your own question. The tables and columns the model reads will light up in the database."));
+}
+
+function mark(read) {
+  const tables = new Set(read.filter(x => x.length === 1).map(x => x[0])), cols = new Set(read.filter(x => x.length === 2).map(x => x.join(".")));
+  $("tables").classList.toggle("answered", tables.size > 0);
+  for (const t of $("tables").children) {
+    t.classList.toggle("read", tables.has(t.dataset.t));
+    for (const li of t.querySelectorAll("li")) li.classList.toggle("read", cols.has(t.dataset.t + "." + li.dataset.c));
+  }
+}
+
+function sqlBlock(sql) {
+  const pre = el("pre"), text = sql || "(no query)"; let at = 0;
+  for (const m of text.matchAll(WORDS)) { pre.append(text.slice(at, m.index), el("b", "", m[0])); at = m.index + m[0].length; }
+  pre.append(text.slice(at)); return pre;
+}
+
+function show(r) {
+  const parts = [sqlBlock(r.sql)];
+  const note = el("p", "note");
+  if (r.first) {
+    note.append("Its first query " + (r.first.error ? "crashed: " : "returned nothing. "));
+    if (r.first.error) note.append(el("code", "", r.first.error.replace(/^\w+: /, "")), ". ");
+    note.append(`It wrote ${r.tried - 1} more and kept the result most of them agreed on. `);
+  } else if (r.tried > 1 && !r.error) note.append(`The first query returned nothing, so it wrote ${r.tried - 1} more and ended up with the same one. `);
+  note.append(r.saved ? "Someone asked this before, so this is the saved answer." : `Written and run in ${r.seconds.toFixed(1)} seconds.`);
+  parts.push(note);
+  if (r.error) parts.push(el("p", "note bad", "None of its queries ran. Try asking in a different way."));
+  else if (!r.total) parts.push(el("p", "note", "The query ran but found no rows."));
+  else {
+    const box = el("div", "scroll"), table = el("table", "result"), head = el("tr");
+    box.tabIndex = 0;
+    const num = r.columns.map((_, i) => r.rows.every(row => row[i] === null || typeof row[i] === "number"));
+    r.columns.forEach((c, i) => head.append(el("th", num[i] ? "num" : "", c)));
+    const thead = el("thead"), tbody = el("tbody"); thead.append(head);
+    for (const row of r.rows) {
+      const tr = el("tr");
+      row.forEach((v, i) => tr.append(v === null ? el("td", "null", "empty") : el("td", num[i] ? "num" : "", typeof v === "number" ? String(Number.isInteger(v) ? v : +v.toFixed(4)) : v)));
+      tbody.append(tr);
+    }
+    table.append(thead, tbody); box.append(table); parts.push(box);
+    if (r.total > r.rows.length) parts.push(el("p", "note", `Showing the first ${r.rows.length} of ${r.total.toLocaleString()} rows.`));
+  }
+  $("out").replaceChildren(...parts);
+  mark(r.read);
+}
+
+function busy(on) { $("go").disabled = on; $("go").textContent = on ? "Asking" : "Ask"; }
+
+async function ask() {
+  const question = $("q").value.trim(), mine = ++asking;
+  if (!question) { $("q").focus(); return; }
+  busy(true); mark([]);
+  const wait = el("p", "note", "Writing the query."); $("out").replaceChildren(wait);
+  const slow = setTimeout(() => { wait.textContent = "The model switches off when nobody is using it. It's starting now, which takes a minute or two. Later questions are fast."; }, 6000);
+  try {
+    const r = await get("/api/ask", { method:"POST", headers:{ "Content-Type":"application/json" }, body:JSON.stringify({ question, database:$("db").value }) });
+    if (mine === asking) show(r);
+  } catch (e) { if (mine === asking) fail(e); }
+  finally { clearTimeout(slow); if (mine === asking) busy(false); }
+}
+
+$("form").onsubmit = e => { e.preventDefault(); if (!$("go").disabled) ask(); };
+$("db").onchange = () => open($("db").value).catch(fail);
+get("/api/databases").then(list => { $("db").append(...list.map(d => { const o = el("option", "", d.title); o.value = d.name; return o; })); return open(list[0].name); }).catch(fail);
+</script>
+</body>
+</html>

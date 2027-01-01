@@ -102,14 +102,17 @@ modal volume get sql-grpo results . --force && python scripts/report.py --readme
 
 Every training command takes `--minutes` and stops with a checkpoint when time is up. The same command resumes it.
 
-**Tests:** `pip install -r requirements.txt torch pytest && python -m pytest`
+**Demo:** `modal deploy launch/serve.py` prints the address of a page where you ask a question and see the SQL, its result, and the tables and columns it read. Everything switches off when idle, and a daily limit caps the cost.
+
+**Tests:** `pip install -r requirements.txt torch pytest fastapi httpx && python -m pytest`
 
 ## Layout
 
 ```
 sqlrl/       safe SQL execution, prompts, rewards, data splits
 scripts/     train_sft, find_hard, train_grpo, evaluate, vote, compare, mistakes, report, plot_training
-launch/      Modal launcher
+demo/        the demo page, its web server and the answering logic
+launch/      Modal launchers for training and the demo
 notebooks/   Colab launcher
 tests/       unit tests and a full run with a tiny random model
 ```

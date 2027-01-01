@@ -10,5 +10,5 @@ jobs:
           python-version: "3.12"
           cache: pip
       - run: pip install torch --index-url https://download.pytorch.org/whl/cpu
-      - run: pip install -r requirements.txt pytest
+      - run: pip install -r requirements.txt pytest fastapi httpx
       - run: python -m pytest -q

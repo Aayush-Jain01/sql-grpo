@@ -17,6 +17,7 @@ _ALLOWED = {sqlite3.SQLITE_SELECT, sqlite3.SQLITE_READ, sqlite3.SQLITE_FUNCTION,
 class Result:
     rows: tuple | None = None
     error: str | None = None
+    columns: tuple = ()
 
     @property
     def ok(self) -> bool:
@@ -40,10 +41,11 @@ def run_sql(db_path: str | Path, sql: str, timeout_s: float = 3.0) -> Result:
         conn.set_authorizer(_authorize)
         deadline = time.monotonic() + timeout_s
         conn.set_progress_handler(lambda: 1 if time.monotonic() > deadline else 0, 10_000)
-        rows = conn.execute(sql).fetchmany(MAX_ROWS + 1)
+        cursor = conn.execute(sql)
+        rows = cursor.fetchmany(MAX_ROWS + 1)
         if len(rows) > MAX_ROWS:
             return Result(error="too many rows")
-        return Result(rows=tuple(rows))
+        return Result(rows=tuple(rows), columns=tuple(d[0] for d in cursor.description or ()))
     except Exception as e:  # sqlite raises several unrelated types on bad SQL
         return Result(error=f"{type(e).__name__}: {e}"[:200])
     finally:
