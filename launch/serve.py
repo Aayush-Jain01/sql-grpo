@@ -34,8 +34,8 @@ web_image = with_code(modal.Image.debian_slim(python_version="3.12").uv_pip_inst
                       .env({"PYTHONPATH": "/app"}))
 
 
-@app.cls(image=gpu_image, volumes={"/vol": volume}, gpu="L4", cpu=2, memory=12288, max_containers=1, scaledown_window=120,
-         timeout=300)
+@app.cls(image=gpu_image, volumes={"/vol": volume}, gpu=["A10", "L4"], cpu=2, memory=12288, max_containers=1,
+         scaledown_window=120, timeout=300)  # takes the second kind of GPU when none of the first is free
 class Model:
     @modal.enter()
     def load(self):
