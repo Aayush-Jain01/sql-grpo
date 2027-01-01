@@ -28,11 +28,11 @@ DATABASES = {
     "pets_1": ("Students and their pets", [
         "How many students have a dog?",
         "What is the average weight of each type of pet?",
-        "Which students do not have any pets?"]),
+        "What are the first names of students who do not have any pets?"]),
     "dog_kennels": ("A dog kennel", [
         "Which owner has the most dogs?",
         "What is the average cost of each type of treatment?",
-        "Which dogs have not had any treatment?"]),
+        "What are the names of dogs that have not had any treatment?"]),
 }
 
 

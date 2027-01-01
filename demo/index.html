@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
 <title>Ask a database in English</title>
 <meta name="description" content="A 1.5B-parameter model, trained with SFT and GRPO, that turns questions into SQL.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -28,7 +29,7 @@ button.ask:disabled { background:#8492a8; cursor:progress; }
 .try { display:flex; flex-wrap:wrap; gap:6px 20px; margin-top:14px; }
 .try button { height:auto; border:0; background:none; padding:2px 0; color:var(--go); text-align:left; text-decoration:underline; text-underline-offset:3px; cursor:pointer; }
 main { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:32px; padding:28px 32px 48px; align-items:start; }
-h2 { font-size:18px; font-weight:650; margin:0 0 12px; }
+h2 { overflow-wrap:anywhere; font-size:18px; font-weight:650; margin:0 0 12px; }
 pre { margin:0; background:var(--paper); border-left:4px solid var(--ink); padding:16px 18px; font:400 14.5px/1.6 var(--mono); white-space:pre-wrap; overflow-wrap:anywhere; }
 pre b { font-weight:600; }
 .note { margin:12px 0 20px; color:var(--soft); max-width:62ch; }
@@ -97,7 +98,7 @@ async function open(name) {
   if (mine !== shown) return;
   $("dbname").textContent = d.title;
   $("tables").classList.remove("answered");
-  $("tables").replaceChildren(...d.tables.map(t => {
+  $("tables").replaceChildren(...d.tables.map((t, at) => {
     const box = el("div", "table"), head = el("header", "", t.name), list = el("ul");
     head.append(el("span", "", t.rows.toLocaleString() + (t.rows === 1 ? " row" : " rows")));
     for (const c of t.columns) {
@@ -105,16 +106,19 @@ async function open(name) {
       if (c.link) li.append(el("small", "", "  links to " + c.link)); else if (c.key) li.append(el("small", "", "  key"));
       list.append(li);
     }
-    box.dataset.t = t.name.toLowerCase(); box.append(head, list); return box;
+    box.dataset.t = t.name.toLowerCase(); box.dataset.at = at; box.append(head, list); return box;
   }));
   $("try").replaceChildren(...d.questions.map(q => { const b = el("button", "", q); b.type = "button"; b.onclick = () => { $("q").value = q; ask(); }; return b; }));
-  $("q").value = "";
+  $("q").value = ""; $("head").textContent = "Answer";
   $("out").replaceChildren(el("p", "note", "Pick an example above or type your own question. The tables and columns the model reads will light up in the database."));
 }
 
 function mark(read) {
   const tables = new Set(read.filter(x => x.length === 1).map(x => x[0])), cols = new Set(read.filter(x => x.length === 2).map(x => x.join(".")));
   $("tables").classList.toggle("answered", tables.size > 0);
+  // tables it read come first, so the highlights are never below the edge of the screen
+  const boxes = [...$("tables").children].sort((a, b) => a.dataset.at - b.dataset.at);
+  $("tables").append(...boxes.filter(b => tables.has(b.dataset.t)), ...boxes.filter(b => !tables.has(b.dataset.t)));
   for (const t of $("tables").children) {
     t.classList.toggle("read", tables.has(t.dataset.t));
     for (const li of t.querySelectorAll("li")) li.classList.toggle("read", cols.has(t.dataset.t + "." + li.dataset.c));
@@ -162,7 +166,7 @@ function busy(on) { $("go").disabled = on; $("go").textContent = on ? "Asking" :
 async function ask() {
   const question = $("q").value.trim(), mine = ++asking;
   if (!question) { $("q").focus(); return; }
-  busy(true); mark([]);
+  busy(true); mark([]); $("head").textContent = question;
   const wait = el("p", "note", "Writing the query."); $("out").replaceChildren(wait);
   const slow = setTimeout(() => { wait.textContent = "The model switches off when nobody is using it. It's starting now, which takes a minute or two. Later questions are fast."; }, 6000);
   try {

@@ -4,6 +4,8 @@
 
 Fine-tunes [Qwen2.5-Coder-1.5B-Instruct](https://huggingface.co/Qwen/Qwen2.5-Coder-1.5B-Instruct) to turn English questions into SQL, using supervised fine-tuning (SFT) and then reinforcement learning (GRPO). The reward comes from **running the generated query** and checking its rows.
 
+**[Try the demo](https://aayushjain1098--sql-grpo-demo-web.us-east.modal.run/):** ask a database a question in English. The examples answer at once; a new question may take about a minute while the model wakes up.
+
 **In short:** accuracy on unseen databases rose from **65.1% to 77.8%**, on under $30 of cloud GPU time plus a free Colab T4. SFT and voting on query results gave most of the gain. Three more detailed rewards did not reliably beat a plain right-or-wrong one.
 
 ## Results
